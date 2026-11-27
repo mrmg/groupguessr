@@ -52,9 +52,11 @@ class LocalTransport implements Transport {
     if (!toMe) return;
     if (this.isHost) {
       if (env.k === 'join') {
-        this.peers.add(env.from);
         this.post({ k: 'ack', from: this.selfId, to: env.from });
-        this.join.emit(env.from);
+        if (!this.peers.has(env.from)) {
+          this.peers.add(env.from);
+          this.join.emit(env.from);
+        }
       } else if (env.k === 'leave' && this.peers.delete(env.from)) {
         this.leave.emit(env.from);
       } else if (env.k === 'msg' && this.peers.has(env.from)) {
@@ -114,16 +116,20 @@ export function hostLocal(hostId: string): Promise<Transport> {
   return Promise.resolve(new LocalTransport(new BroadcastChannel(channelName(hostId)), hostId, hostId));
 }
 
-export function joinLocal(hostId: string, selfId: string, timeoutMs = 2500): Promise<Transport> {
+export function joinLocal(hostId: string, selfId: string, timeoutMs = 8000): Promise<Transport> {
   return new Promise((resolve, reject) => {
     const t = new LocalTransport(new BroadcastChannel(channelName(hostId)), selfId, hostId);
+    // Keep asking until the host answers: a busy host tab may be slow to reply.
+    const retry = setInterval(() => t.sendJoin(), 500);
     const timer = setTimeout(() => {
+      clearInterval(retry);
       t.ackListener = undefined;
       t.close();
       reject(new TransportError('host-not-found', 'No game with that link is open in this browser.'));
     }, timeoutMs);
     t.ackListener = () => {
       clearTimeout(timer);
+      clearInterval(retry);
       t.ackListener = undefined;
       resolve(t);
     };

@@ -3,6 +3,7 @@
  * game traffic flows over WebRTC data channels. Star topology: joiners connect to the host.
  */
 import { Peer, type DataConnection, type PeerError } from 'peerjs';
+import { randomId } from '../util/ids';
 import { Listeners, TransportError, type Transport } from './transport';
 
 const JOIN_TIMEOUT_MS = 20_000;
@@ -119,6 +120,7 @@ class PeerJsHost extends PeerJsBase {
     conn.on('error', (e) => {
       console.warn('[peerjs host] connection error', conn.peer, e);
       drop();
+      conn.close();
     });
   }
 
@@ -206,30 +208,38 @@ export function joinPeerJs(hostId: string): Promise<Transport> {
   return new Promise((resolve, reject) => {
     let peer: Peer | null = null;
     let settled = false;
-    const fail = (err: TransportError) => {
+    const fail = (err: unknown) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
       peer?.destroy();
-      reject(err);
+      reject(err instanceof TransportError ? err : brokerError(err as PeerErr));
     };
     const timer = setTimeout(
       () => fail(new TransportError('timeout', 'Timed out connecting to the host.')),
       JOIN_TIMEOUT_MS,
     );
-    openPeer(undefined, JOIN_TIMEOUT_MS).then((p) => {
+    // An explicit id means PeerJS opens its broker socket straight away, so destroy() always cleans up.
+    openPeer(`gg-j-${randomId(12)}`, JOIN_TIMEOUT_MS).then((p) => {
       peer = p;
       if (settled) return p.destroy();
       p.on('error', (e) => fail(brokerError(e)));
-      const conn = p.connect(hostId, { reliable: true, serialization: 'json' });
-      conn.on('open', () => {
+      let conn: DataConnection | undefined;
+      try {
+        conn = p.connect(hostId, { reliable: true, serialization: 'json' });
+      } catch (e) {
+        return fail(new TransportError('network', `Could not start a peer-to-peer connection: ${String(e)}`));
+      }
+      if (!conn) return fail(new TransportError('broker', 'Lost the connection service before connecting.'));
+      const c = conn;
+      c.on('open', () => {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
         p.removeAllListeners('error');
-        resolve(new PeerJsJoiner(p, hostId, conn));
+        resolve(new PeerJsJoiner(p, hostId, c));
       });
-      conn.on('error', (e) => fail(new TransportError('network', String(e))));
+      c.on('error', (e) => fail(new TransportError('network', String(e))));
     }, fail);
   });
 }

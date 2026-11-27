@@ -103,19 +103,29 @@ function waitForWelcome(client: GameClient, transport: Transport): Promise<void>
     const timer = setTimeout(() => {
       off();
       offLeave();
+      offEnded();
       reject(new TransportError('timeout', 'The host did not answer.'));
     }, 15_000);
     const off = client.on('welcome', () => {
       clearTimeout(timer);
       off();
       offLeave();
+      offEnded();
       resolve();
     });
     const offLeave = transport.onPeerLeave(() => {
       clearTimeout(timer);
       off();
       offLeave();
+      offEnded();
       reject(new TransportError('host-not-found', 'The host left.'));
+    });
+    const offEnded = client.on('ended', () => {
+      clearTimeout(timer);
+      off();
+      offLeave();
+      offEnded();
+      reject(new Error(client.endedReason ?? 'The game has ended.'));
     });
   });
 }

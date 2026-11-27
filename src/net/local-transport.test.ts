@@ -80,6 +80,16 @@ describe('local transport', () => {
     expect(bLeft).toEqual([id]);
   });
 
+  it('reports a joiner once even if its join is repeated', async () => {
+    const id = gameId();
+    const host = track(await hostLocal(id));
+    const joined: string[] = [];
+    host.onPeerJoin((p) => joined.push(p));
+    track(await joinLocal(id, 'a'));
+    await new Promise((r) => setTimeout(r, 700));
+    expect(joined).toEqual(['a']);
+  });
+
   it('rejects when there is no host', async () => {
     const err = await joinLocal(gameId(), 'x', 100).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(TransportError);
