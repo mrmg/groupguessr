@@ -73,7 +73,7 @@ function aim(v: unknown): Aim | null | undefined {
 }
 
 function playerState(v: unknown): PlayerState | null {
-  if (!isObj(v) || !isStr(v.pano, 200) || (v.mode !== 'street' && v.mode !== 'map')) return null;
+  if (!isObj(v) || !isStr(v.pano, 200) || v.pano.length === 0 || (v.mode !== 'street' && v.mode !== 'map')) return null;
   const ll = latLng(v.latLng);
   const a = aim(v.aim);
   if (!ll || a === undefined) return null;
@@ -134,7 +134,7 @@ export function parseFromHost(raw: unknown): FromHost | null {
       if (!isId(raw.you) || !isStr(raw.mapsKey, 200) || !r || !isObj(raw.states)) return null;
       const start = raw.start === null ? null : startSpot(raw.start);
       if (raw.start !== null && !start) return null;
-      const states: Record<string, PlayerState> = {};
+      const states: Record<string, PlayerState> = Object.create(null);
       for (const [id, s] of Object.entries(raw.states)) {
         const ps = playerState(s);
         if (!ps || !isId(id)) return null;

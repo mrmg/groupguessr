@@ -17,6 +17,8 @@ import {
 
 /** Peer id used for the host's own in-process client. */
 export const LOCAL_PEER = '@local';
+/** Most players a game holds, connected or remembered (well under the protocol's roster limit). */
+export const MAX_PLAYERS = 16;
 
 interface Player {
   entry: RosterEntry;
@@ -90,12 +92,18 @@ export class Hub {
     if (player) {
       if (player.peer && player.peer !== peer) this.peers.delete(player.peer);
       player.peer = peer;
-      player.entry.connected = true;
       player.entry.name = name;
+      // Keep their colour unless someone else picked it up while they were away.
+      const clash = [...this.players.values()].some((p) => p !== player && p.entry.connected && p.entry.color === player!.entry.color);
+      if (clash) Object.assign(player.entry, this.freeColour());
+      player.entry.connected = true;
     } else {
-      const c = pickColour([...this.players.values()].filter((p) => p.entry.connected).map((p) => p.entry.color));
+      if (!this.makeRoom()) {
+        this.opts.transport.send(peer, { t: 'ended', reason: 'This game is full.' } satisfies FromHost);
+        return;
+      }
       player = {
-        entry: { id: clientId, name, color: c.fill, ink: c.ink, connected: true, host: false },
+        entry: { id: clientId, name, ...this.freeColour(), connected: true, host: false },
         peer,
         state: null,
       };
@@ -107,6 +115,21 @@ export class Hub {
     this.peers.set(peer, clientId);
     this.opts.transport.send(peer, this.welcomeFor(clientId));
     this.sendRoster();
+  }
+
+  private freeColour(): { color: string; ink: string } {
+    const c = pickColour([...this.players.values()].filter((p) => p.entry.connected).map((p) => p.entry.color));
+    return { color: c.fill, ink: c.ink };
+  }
+
+  /** Forget the longest-departed players if the game is at capacity. False if everyone is connected. */
+  private makeRoom(): boolean {
+    while (this.players.size >= MAX_PLAYERS) {
+      const gone = [...this.players.entries()].find(([, p]) => !p.entry.connected);
+      if (!gone) return false;
+      this.players.delete(gone[0]);
+    }
+    return true;
   }
 
   private peerLeft(peer: string) {
@@ -122,7 +145,7 @@ export class Hub {
   }
 
   private welcomeFor(id: string): FromHost {
-    const states: Record<string, PlayerState> = {};
+    const states: Record<string, PlayerState> = Object.create(null);
     for (const [pid, p] of this.players) if (pid !== id && p.state && p.entry.connected) states[pid] = p.state;
     return { t: 'welcome', you: id, mapsKey: this.opts.mapsKey, roster: this.roster, start: this.start, states };
   }

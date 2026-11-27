@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { MemoryNetwork } from '../net/memory-transport';
 import type { Transport } from '../net/transport';
 import { GameClient } from './client';
-import { Hub, LOCAL_PEER } from './hub';
+import { Hub, LOCAL_PEER, MAX_PLAYERS } from './hub';
 import { parseFromHost, type PlayerState } from './protocol';
 
 const st = (lat: number, heading = 0): PlayerState => ({
@@ -132,6 +132,41 @@ describe('Hub + GameClient', () => {
     t.send('host', { t: 'hello', name: 'Fake', clientId: 'cid-host' });
     expect(hub.roster.filter((r) => r.id === 'cid-host')).toHaveLength(1);
     expect(hub.roster[0]!.name).toBe('Hana');
+  });
+
+  it('gives a returning player a fresh colour if theirs was taken meanwhile', () => {
+    const a = joiner(net, 'a', 'Ann');
+    const annColour = hub.roster.find((r) => r.id === 'cid-a')!.color;
+    a.t.close();
+    joiner(net, 'b', 'Bob');
+    const bobColour = hub.roster.find((r) => r.id === 'cid-b')!.color;
+    expect(bobColour).toBe(annColour);
+    joiner(net, 'a2', 'Ann', 'cid-a');
+    const connected = hub.roster.filter((r) => r.connected).map((r) => r.color);
+    expect(new Set(connected).size).toBe(connected.length);
+  });
+
+  it('forgets the oldest departed players so the roster stays bounded', () => {
+    for (let i = 0; i < 40; i++) joiner(net, `p${i}`, `P${i}`).t.close();
+    const late = joiner(net, 'late', 'Late');
+    expect(hub.roster.length).toBeLessThanOrEqual(MAX_PLAYERS);
+    expect(late.client.you).toBe('cid-late');
+    expect(late.client.roster.length).toBe(hub.roster.length);
+  });
+
+  it('turns away joiners when the game is full of connected players', () => {
+    for (let i = 1; i < MAX_PLAYERS; i++) joiner(net, `p${i}`, `P${i}`);
+    const extra = joiner(net, 'extra', 'Extra');
+    expect(extra.client.you).toBeNull();
+    expect(extra.client.endedReason).toMatch(/full/);
+  });
+
+  it('keeps odd player ids in welcome snapshots', () => {
+    const t = net.join('host', 'odd');
+    t.send('host', { t: 'hello', name: 'Odd', clientId: '__proto__' });
+    t.send('host', { t: 'state', state: st(5) });
+    const b = joiner(net, 'b', 'Bob');
+    expect(b.client.states.get('__proto__')).toEqual(st(5));
   });
 
   it('tells everyone when the host ends the game', () => {
