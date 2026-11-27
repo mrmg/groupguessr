@@ -1,50 +1,38 @@
 /**
- * Heads-up display, following the mock's layout:
- * brand chip top-left, roster top-right, compass + zoom + hint bottom-left.
+ * In-game heads-up display, following the mock's layout:
+ * brand/round/timer chip top-left, compass + zoom + hint bottom-left, toasts top-centre.
+ * (The roster and guess map are their own components.)
  */
-import type { RosterEntry } from '../game/protocol';
 import { el } from '../util/dom';
-import { formatDistance } from './cursor-overlay';
-import { NEAR_SAME_PANO_M } from '../geo/cursor-model';
 
 export interface HudOptions {
-  isHost: boolean;
   inviteLink: string | null;
-  onNewSpot?: () => void;
-  onFace: (id: string) => void;
   onZoom: (delta: number) => void;
   onNorth: () => void;
 }
 
+export function formatClock(ms: number): string {
+  const s = Math.ceil(ms / 1000);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
 export class Hud {
-  private rosterEl: HTMLDivElement;
   private needle: HTMLDivElement;
+  private roundEl: HTMLSpanElement;
+  private timerEl: HTMLSpanElement;
   private toastEl: HTMLDivElement;
   private toastTimer: ReturnType<typeof setTimeout> | undefined;
-  private rows = new Map<string, { btn: HTMLButtonElement; dot: HTMLSpanElement; name: HTMLSpanElement; st: HTMLSpanElement }>();
-  private newSpotBtn: HTMLButtonElement | null = null;
 
-  constructor(
-    stage: HTMLElement,
-    private opts: HudOptions,
-  ) {
-    const brand = el('div', { class: 'hud chip brand' }, el('b', { text: 'GroupGuessr' }), el('i'));
-    if (opts.isHost && opts.inviteLink) {
+  constructor(stage: HTMLElement, opts: HudOptions) {
+    this.roundEl = el('span', { class: 'dim opt' });
+    this.timerEl = el('span', { class: 'timer' });
+    const brand = el('div', { class: 'hud chip brand' }, el('b', { text: 'GroupGuessr' }), el('i', { class: 'opt' }), this.roundEl, el('i'), this.timerEl);
+    if (opts.inviteLink) {
       const link = opts.inviteLink;
-      const copy = el('button', { class: 'btn', type: 'button', text: 'Copy invite link', title: link });
-      copy.addEventListener('click', () => void this.copy(link));
+      const copy = el('button', { class: 'btn', type: 'button', text: 'Invite', title: `Copy the invite link: ${link}` });
+      copy.addEventListener('click', () => void copyInvite(link, (m) => this.toast(m)));
       brand.append(copy);
-      if (opts.onNewSpot) {
-        const ns = el('button', { class: 'btn', type: 'button', text: 'New spot', title: 'Move everyone to a new place' });
-        ns.addEventListener('click', () => opts.onNewSpot?.());
-        brand.append(ns);
-        this.newSpotBtn = ns;
-      }
-    } else {
-      brand.append(el('span', { class: 'dim', text: 'Practice street' }));
     }
-
-    this.rosterEl = el('div', { class: 'hud chip roster', role: 'list', 'aria-label': 'Players' });
 
     this.needle = el('div', { class: 'needle' });
     this.needle.innerHTML =
@@ -58,22 +46,27 @@ export class Hud {
     const hint = el(
       'div',
       { class: 'chip hint' },
-      el('span', { text: 'Drag to look · click the road to move · click a name to find them' }),
+      el('span', { text: 'Drag to look · click the road to move · click a name tag to jump to them' }),
     );
     const ctl = el('div', { class: 'hud ctl' }, compass, el('div', { class: 'chip zoom' }, zin, zout), hint);
 
     this.toastEl = el('div', { class: 'hud chip toast', role: 'status', 'aria-live': 'polite' });
     this.toastEl.hidden = true;
-
-    stage.append(brand, this.rosterEl, ctl, this.toastEl);
+    stage.append(brand, ctl, this.toastEl);
   }
 
   setHeading(heading: number): void {
     this.needle.style.transform = `rotate(${-heading}deg)`;
   }
 
-  setBusy(busy: boolean): void {
-    if (this.newSpotBtn) this.newSpotBtn.disabled = busy;
+  setRound(text: string): void {
+    if (this.roundEl.textContent !== text) this.roundEl.textContent = text;
+  }
+
+  setTimer(remainingMs: number | null): void {
+    const text = remainingMs === null ? 'No time limit' : formatClock(remainingMs);
+    if (this.timerEl.textContent !== text) this.timerEl.textContent = text;
+    this.timerEl.classList.toggle('urgent', remainingMs !== null && remainingMs <= 10_000);
   }
 
   toast(msg: string, ms = 2600): void {
@@ -82,59 +75,13 @@ export class Hud {
     clearTimeout(this.toastTimer);
     this.toastTimer = setTimeout(() => (this.toastEl.hidden = true), ms);
   }
+}
 
-  updateRoster(roster: RosterEntry[], you: string | null, distances: ReadonlyMap<string, number>, hasState: (id: string) => boolean): void {
-    const ids = new Set(roster.map((r) => r.id));
-    for (const [id, row] of this.rows) {
-      if (!ids.has(id)) {
-        row.btn.remove();
-        this.rows.delete(id);
-      }
-    }
-    for (const r of roster) {
-      let row = this.rows.get(r.id);
-      if (!row) {
-        const dot = el('span', { class: 'dot' });
-        const name = el('span', { class: 'nm' });
-        const st = el('span', { class: 'st dim' });
-        const btn = el('button', { type: 'button', role: 'listitem' }, dot, name, st);
-        const id = r.id;
-        btn.addEventListener('click', () => this.opts.onFace(id));
-        row = { btn, dot, name, st };
-        this.rows.set(r.id, row);
-      }
-      this.rosterEl.append(row.btn); // keeps roster order
-      row.dot.style.background = r.color;
-      const nameText = r.id === you ? `${r.name} (you)` : r.name;
-      if (row.name.textContent !== nameText) row.name.textContent = nameText;
-      const d = distances.get(r.id);
-      const status =
-        r.id === you
-          ? r.host
-            ? 'host'
-            : ''
-          : !r.connected
-            ? 'away'
-            : d === undefined
-              ? hasState(r.id)
-                ? ''
-                : 'joining…'
-              : d <= NEAR_SAME_PANO_M
-                ? 'with you'
-                : formatDistance(d);
-      if (row.st.textContent !== status) row.st.textContent = status;
-      row.btn.classList.toggle('away', !r.connected);
-      row.btn.disabled = r.id === you || !r.connected;
-      row.btn.title = r.id === you ? 'This is you' : `Turn to face ${r.name}’s cursor`;
-    }
-  }
-
-  private async copy(link: string) {
-    try {
-      await navigator.clipboard.writeText(link);
-      this.toast('Invite link copied. Paste it to your colleagues.');
-    } catch {
-      window.prompt('Copy this invite link:', link);
-    }
+export async function copyInvite(link: string, toast: (m: string) => void): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(link);
+    toast('Invite link copied. Paste it to your colleagues.');
+  } catch {
+    window.prompt('Copy this invite link:', link);
   }
 }

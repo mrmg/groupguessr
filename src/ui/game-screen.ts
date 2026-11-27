@@ -1,80 +1,118 @@
-/** The in-game screen: full-bleed Street View with the cursor overlay and HUD on top. */
+/**
+ * The round screen: full-bleed Street View with cursors, HUD, roster and guess map.
+ * Created once per session (one StreetViewPanorama), shown during rounds and
+ * underneath the reveal, hidden in the lobby.
+ */
 import { directionTo } from '../geo/cursor-model';
 import type { GameClient } from '../game/client';
 import { el } from '../util/dom';
 import { CursorOverlay } from './cursor-overlay';
 import { DebugOverlay } from './debug-overlay';
+import { GuessPanel } from './guess-panel';
 import { Hud } from './hud';
+import { RosterPanel } from './roster-panel';
 import { SelfAim } from './self-aim';
 import { StreetView } from './streetview';
+import type { WorldMap } from './world-map';
 
 export interface GameScreenOptions {
   client: GameClient;
-  isHost: boolean;
   inviteLink: string | null;
   debug: boolean;
-  onNewSpot?: () => Promise<void>;
+  map: WorldMap;
 }
 
+const isLobby = (pano: string) => pano.startsWith('lobby:');
+
 export class GameScreen {
+  readonly root: HTMLDivElement;
   readonly sv: StreetView;
   readonly hud: Hud;
+  readonly guess: GuessPanel;
   private overlay: CursorOverlay;
   private aim: SelfAim;
+  private roster: RosterPanel;
   private debug: DebugOverlay | null = null;
-  private stage: HTMLDivElement;
   private raf = 0;
   private last = performance.now();
   private lastRoster = 0;
-  private ended = false;
+  private running = false;
+  /** After jumping to someone, face where they're pointing once we arrive. */
+  private faceOnArrival: string | null = null;
 
   constructor(
-    root: HTMLElement,
+    parent: HTMLElement,
     private opts: GameScreenOptions,
   ) {
     const { client } = opts;
-    root.replaceChildren();
     const svEl = el('div', { class: 'sv' });
-    this.stage = el('div', { class: 'stage' }, svEl);
-    root.append(this.stage);
+    this.root = el('div', { class: 'stage game-stage' }, svEl);
+    this.root.hidden = true;
+    parent.append(this.root);
 
     this.sv = new StreetView(svEl);
-    this.overlay = new CursorOverlay(this.stage, this.sv, client);
-    this.aim = new SelfAim(this.stage, this.sv, (s) => client.sendState(s));
-    if (opts.debug) this.debug = new DebugOverlay(this.stage, this.sv, this.aim);
+    this.overlay = new CursorOverlay(this.root, this.sv, client, {
+      accepts: (s) => !isLobby(s.pano),
+      onTagClick: (id) => this.goTo(id),
+    });
+    this.aim = new SelfAim(this.root, this.sv, (s) => client.sendState(s));
+    this.aim.enabled = false;
+    if (opts.debug) this.debug = new DebugOverlay(this.root, this.sv, this.aim);
 
-    this.hud = new Hud(this.stage, {
-      isHost: opts.isHost,
+    this.hud = new Hud(this.root, {
       inviteLink: opts.inviteLink,
-      onNewSpot: opts.onNewSpot && (() => void this.newSpot()),
-      onFace: (id) => this.face(id),
       onZoom: (d) => this.sv.zoomBy(d),
       onNorth: () => this.sv.setPov(0, 0),
+    });
+    this.roster = new RosterPanel(this.root, client, (id) => this.face(id));
+    this.guess = new GuessPanel(this.root, opts.map, client, (ll) => {
+      this.aim.mapCursor = ll;
+      this.aim.tick();
     });
 
     this.sv.onStatus((status) => {
       if (status !== 'OK') this.hud.toast('Street View could not load this spot.');
     });
-    this.sv.onMoved(() => this.aim.tick());
-
-    const goToStart = () => {
-      if (client.start) this.sv.setPano(client.start.panoId, 0);
-    };
-    client.on('start', goToStart);
-    goToStart();
-
-    this.raf = requestAnimationFrame((t) => this.frame(t));
+    this.sv.onMoved(() => {
+      this.aim.tick();
+      if (this.faceOnArrival) {
+        const id = this.faceOnArrival;
+        this.faceOnArrival = null;
+        // Wait a moment for the new panorama's position to settle.
+        setTimeout(() => this.face(id), 150);
+      }
+    });
   }
 
-  private async newSpot() {
-    this.hud.setBusy(true);
-    try {
-      await this.opts.onNewSpot?.();
-    } catch (e) {
-      this.hud.toast(e instanceof Error ? e.message : 'Could not find a new spot.');
-    } finally {
-      this.hud.setBusy(false);
+  /** A new round: jump to its panorama and reset the guess map. */
+  startRound(): void {
+    const r = this.opts.client.round;
+    if (!r) return;
+    this.sv.setPano(r.panoId, r.heading);
+    this.aim.reset();
+    this.guess.startRound();
+    this.hud.setRound(`Round ${r.index} / ${r.total}`);
+    this.hud.setTimer(this.opts.client.remainingMs());
+  }
+
+  /** Show and run (round or reveal). Sending my state only happens during rounds. */
+  show(sendState: boolean): void {
+    this.root.hidden = false;
+    this.aim.enabled = sendState;
+    if (!sendState) this.guess.stop();
+    if (!this.running) {
+      this.running = true;
+      this.last = performance.now();
+      this.raf = requestAnimationFrame((t) => this.frame(t));
     }
+  }
+
+  hide(): void {
+    this.root.hidden = true;
+    this.aim.enabled = false;
+    this.guess.stop();
+    this.running = false;
+    cancelAnimationFrame(this.raf);
   }
 
   private face(id: string) {
@@ -85,32 +123,31 @@ export class GameScreen {
     this.sv.setPov(d.heading, Math.max(-60, Math.min(60, d.pitch)));
   }
 
-  private frame(now: number) {
-    if (this.ended) return;
-    const dt = Math.min(0.1, Math.max(0, (now - this.last) / 1000));
-    this.last = now;
-    this.aim.tick();
-    this.overlay.frame(dt);
-    this.debug?.frame();
-    this.hud.setHeading(this.sv.view().heading);
-    if (now - this.lastRoster > 250) {
-      this.lastRoster = now;
-      const c = this.opts.client;
-      this.hud.updateRoster(c.roster, c.you, this.overlay.distances, (id) => c.states.has(id));
-    }
-    this.raf = requestAnimationFrame((t) => this.frame(t));
+  private goTo(id: string) {
+    const s = this.opts.client.states.get(id);
+    const here = this.sv.place();
+    if (!s || isLobby(s.pano)) return;
+    if (here?.pano === s.pano) return this.face(id);
+    this.faceOnArrival = id;
+    this.sv.goTo({ pano: s.pano, latLng: s.latLng });
   }
 
-  /** Stop the game and show a full-screen message. */
-  end(message: string): void {
-    if (this.ended) return;
-    this.ended = true;
-    cancelAnimationFrame(this.raf);
-    const again = el('button', { class: 'primary', type: 'button', text: 'Back to the start' });
-    again.addEventListener('click', () => {
-      location.hash = '';
-      location.reload();
-    });
-    this.stage.append(el('div', { class: 'ended' }, el('div', { class: 'card' }, el('p', { text: message }), again)));
+  private frame(now: number) {
+    if (!this.running) return;
+    const dt = Math.min(0.1, Math.max(0, (now - this.last) / 1000));
+    this.last = now;
+    const c = this.opts.client;
+    this.aim.tick();
+    this.overlay.frame(dt);
+    this.guess.frame();
+    this.debug?.frame();
+    this.hud.setHeading(this.sv.view().heading);
+    if (c.round) this.hud.setRound(`Round ${c.round.index} / ${c.round.total}`);
+    this.hud.setTimer(c.phase === 'round' ? c.remainingMs() : 0);
+    if (now - this.lastRoster > 250) {
+      this.lastRoster = now;
+      this.roster.update(this.overlay.distances);
+    }
+    this.raf = requestAnimationFrame((t) => this.frame(t));
   }
 }

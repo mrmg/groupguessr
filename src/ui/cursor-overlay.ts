@@ -6,7 +6,7 @@
 import { layoutCursor, NEAR_SAME_PANO_M, smoothAim, smoothLatLng, type Aim, type Subject } from '../geo/cursor-model';
 import { haversineKm, type LatLng } from '../geo/geo';
 import type { GameClient } from '../game/client';
-import type { Mode } from '../game/protocol';
+import type { Mode, PlayerState } from '../game/protocol';
 import { arrowSvg, clamp, el } from '../util/dom';
 import type { Viewer } from './viewer';
 
@@ -23,6 +23,15 @@ interface Track {
 }
 
 const SNAP_KM = 0.3;
+/** Players further away than this are somewhere else entirely (or still in the other scene). */
+const MAX_SHOW_M = 2000;
+
+export interface OverlayOptions {
+  /** Which player states belong in this scene (lobby street vs Street View). */
+  accepts: (s: PlayerState) => boolean;
+  /** Clicking a cursor's name tag. */
+  onTagClick?: (id: string) => void;
+}
 
 export function formatDistance(m: number): string {
   if (m < 1000) return `${Math.round(m)} m`;
@@ -41,6 +50,7 @@ export class CursorOverlay {
     stage: HTMLElement,
     private sv: Viewer,
     private client: GameClient,
+    private opts: OverlayOptions,
   ) {
     this.canvas = el('canvas', { class: 'overlay-canvas', 'aria-hidden': 'true' });
     this.layer = el('div', { class: 'cursors', 'aria-hidden': 'true' });
@@ -73,7 +83,7 @@ export class CursorOverlay {
 
     for (const [id, state] of this.client.states) {
       const entry = this.client.player(id);
-      if (!entry?.connected) continue;
+      if (!entry?.connected || !this.opts.accepts(state)) continue;
       seen.add(id);
       const t = this.track(id, entry.color, entry.ink, state.latLng);
 
@@ -92,6 +102,10 @@ export class CursorOverlay {
       const arrived = haversineKm(t.latLng, state.latLng) * 1000 < 1;
       const subject: Subject = { latLng: t.latLng, pano: arrived ? t.pano : `~${t.pano}`, aim: t.aim };
       const l = layoutCursor({ view, latLng: place.latLng, pano: place.pano }, subject);
+      if (l.standDistance > MAX_SHOW_M) {
+        t.root.hidden = true;
+        continue;
+      }
       this.distances.set(id, l.standDistance);
 
       ctx.globalAlpha = 1;
@@ -156,6 +170,17 @@ export class CursorOverlay {
       const svg = arrowSvg();
       const tag = el('span', { class: 'tag' });
       const root = el('div', { class: 'cur' }, svg, tag);
+      if (this.opts.onTagClick) {
+        const click = this.opts.onTagClick;
+        tag.classList.add('clickable');
+        tag.title = 'Go to where they are standing';
+        tag.addEventListener('click', (e) => {
+          e.stopPropagation();
+          click(id);
+        });
+        // Don't let a press on the tag start dragging the scene.
+        tag.addEventListener('pointerdown', (e) => e.stopPropagation());
+      }
       root.hidden = true;
       this.layer.append(root);
       t = { id, root, svg, tag, label: '', aim: null, latLng, pano: '', mode: 'street' };

@@ -2,12 +2,12 @@ import './styles.css';
 import { botCount, startBots } from './game/bots';
 import { GameClient } from './game/client';
 import { Hub, LOCAL_PEER } from './game/hub';
+import { pickRoundLocation } from './game/locations';
 import { parseFromHost } from './game/protocol';
-import { findStart } from './game/starts';
 import { loadMaps, onMapsAuthFailure } from './maps/load';
 import { hostGame, joinGame, joinIdFromHash, joinLink } from './net/connect';
 import { TransportError, type Transport } from './net/transport';
-import { GameScreen } from './ui/game-screen';
+import { App } from './ui/app';
 import { showLanding, showStatus, type LandingResult } from './ui/landing';
 import { clientId } from './util/ids';
 
@@ -47,86 +47,69 @@ async function host(choice: Extract<LandingResult, { kind: 'host' }>) {
   if (!choice.key) throw new Error('Paste a Google Maps key to host a game.');
   showStatus(root, 'Setting up your game…');
   const transport = await hostGame();
-  let hub: Hub | null = null;
-  const client = new GameClient((m) => hub?.receive(LOCAL_PEER, m));
-  hub = new Hub({
-    transport,
-    mapsKey: choice.key,
-    host: { name: choice.name, clientId: clientId() },
-    deliverLocal: (m) => client.receive(m),
-  });
-  const theHub = hub;
-
   try {
-    showStatus(root, 'Loading Street View…');
+    showStatus(root, 'Loading Google Maps…');
     await loadMaps(choice.key);
   } catch (e) {
     transport.close();
     throw e;
   }
 
-  const screen = new GameScreen(root, {
+  let hub: Hub | null = null;
+  const client = new GameClient((m) => hub?.receive(LOCAL_PEER, m));
+  const theHub = (hub = new Hub({
+    transport,
+    mapsKey: choice.key,
+    host: { name: choice.name, clientId: clientId() },
+    deliverLocal: (m) => client.receive(m),
+    pickLocation: () => pickRoundLocation(),
+  }));
+  // Rounds end on time even if no messages arrive (the hub also checks on every message).
+  setInterval(() => theHub.tick(), 500);
+
+  const app = new App(root, {
     client,
-    isHost: true,
-    inviteLink: joinLink(transport.selfId),
     debug,
-    onNewSpot: async () => theHub.setStart(await findStart()),
+    host: {
+      inviteLink: joinLink(transport.selfId),
+      setSettings: (s) => theHub.setSettings(s),
+      start: () => theHub.startGame(),
+      next: () => theHub.nextRound(),
+      toLobby: () => theHub.toLobby(),
+    },
   });
   onMapsAuthFailure(() => {
     theHub.close('The host’s Maps key stopped working, so the game has ended.');
     transport.close();
-    screen.end(KEY_REJECTED_HOST);
+    app.end(KEY_REJECTED_HOST);
   });
 
-  const leave = () => {
+  window.addEventListener('pagehide', () => {
     theHub.close('The host has left the game.');
     transport.close();
-  };
-  window.addEventListener('pagehide', leave);
+  });
   window.addEventListener('beforeunload', (e) => {
     if (theHub.roster.some((r) => !r.host && r.connected)) e.preventDefault();
   });
 
   const n = botCount();
-  if (n > 0) startBots(theHub, n, () => client.start);
-
-  try {
-    theHub.setStart(await findStart());
-    screen.hud.toast('You’re hosting. Use “Copy invite link” to bring colleagues in.', 5000);
-  } catch (e) {
-    screen.hud.toast(explain(e), 8000);
-  }
+  if (n > 0) startBots(theHub, n, client);
 }
 
 function waitForWelcome(client: GameClient, transport: Transport): Promise<void> {
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      off();
-      offLeave();
-      offEnded();
-      reject(new TransportError('timeout', 'The host did not answer.'));
-    }, 15_000);
-    const off = client.on('welcome', () => {
+    const done = (err?: Error) => {
       clearTimeout(timer);
-      off();
-      offLeave();
-      offEnded();
-      resolve();
-    });
-    const offLeave = transport.onPeerLeave(() => {
-      clearTimeout(timer);
-      off();
-      offLeave();
-      offEnded();
-      reject(new TransportError('host-not-found', 'The host left.'));
-    });
-    const offEnded = client.on('ended', () => {
-      clearTimeout(timer);
-      off();
-      offLeave();
-      offEnded();
-      reject(new Error(client.endedReason ?? 'The game has ended.'));
-    });
+      offs.forEach((f) => f());
+      if (err) reject(err);
+      else resolve();
+    };
+    const timer = setTimeout(() => done(new TransportError('timeout', 'The host did not answer.')), 15_000);
+    const offs = [
+      client.on('welcome', () => done()),
+      client.on('ended', () => done(new Error(client.endedReason ?? 'The game has ended.'))),
+      transport.onPeerLeave(() => done(new TransportError('host-not-found', 'The host left.'))),
+    ];
   });
 }
 
@@ -142,17 +125,17 @@ async function join(choice: Extract<LandingResult, { kind: 'join' }>) {
   client.hello(choice.name, clientId());
   try {
     await welcomed;
-    showStatus(root, 'Loading Street View…');
+    showStatus(root, 'Loading Google Maps…');
     await loadMaps(client.mapsKey ?? '');
   } catch (e) {
     transport.close();
     throw e;
   }
 
-  const screen = new GameScreen(root, { client, isHost: false, inviteLink: null, debug });
-  onMapsAuthFailure(() => screen.end(KEY_REJECTED_JOIN));
-  client.on('ended', () => screen.end(client.endedReason ?? 'The game has ended.'));
-  transport.onPeerLeave(() => screen.end('The host has left the game.'));
+  const app = new App(root, { client, debug, host: null });
+  onMapsAuthFailure(() => app.end(KEY_REJECTED_JOIN));
+  client.on('ended', () => app.end(client.endedReason ?? 'The game has ended.'));
+  transport.onPeerLeave(() => app.end('The host has left the game.'));
   window.addEventListener('pagehide', () => transport.close());
 }
 

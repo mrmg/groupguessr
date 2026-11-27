@@ -30,7 +30,7 @@ export function loadMaps(key: string): Promise<void> {
     for (const cb of authFailures) cb();
   };
   setOptions({ key, v: 'weekly' });
-  loading = Promise.all([importLibrary('streetView'), importLibrary('core')]).then(() => undefined);
+  loading = Promise.all([importLibrary('core'), importLibrary('streetView'), importLibrary('maps')]).then(() => undefined);
   loading.catch(() => {
     loading = null;
     loadedKey = null;

@@ -3,7 +3,7 @@
  * at most 15 times a second and only when something changed.
  */
 import type { Aim } from '../geo/cursor-model';
-import { angleDiffDeg } from '../geo/geo';
+import { angleDiffDeg, type LatLng } from '../geo/geo';
 import { screenToDir } from '../geo/projection';
 import type { PlayerState } from '../game/protocol';
 import type { Viewer } from './viewer';
@@ -14,6 +14,7 @@ const AIM_EPS_DEG = 0.05;
 function sameState(a: PlayerState | null, b: PlayerState): boolean {
   if (!a || a.pano !== b.pano || a.mode !== b.mode) return false;
   if (a.latLng.lat !== b.latLng.lat || a.latLng.lng !== b.latLng.lng) return false;
+  if (a.mapCursor?.lat !== b.mapCursor?.lat || a.mapCursor?.lng !== b.mapCursor?.lng) return false;
   if (!a.aim || !b.aim) return a.aim === b.aim;
   return Math.abs(angleDiffDeg(a.aim.heading, b.aim.heading)) < AIM_EPS_DEG && Math.abs(a.aim.pitch - b.aim.pitch) < AIM_EPS_DEG;
 }
@@ -21,6 +22,10 @@ function sameState(a: PlayerState | null, b: PlayerState): boolean {
 export class SelfAim {
   /** Mouse position relative to the panorama element, or null when not over the scene. */
   mouse: { x: number; y: number } | null = null;
+  /** Where my mouse is on the guess map, while it's over it. */
+  mapCursor: LatLng | null = null;
+  /** Only the scene on screen sends state. */
+  enabled = true;
   private lastSent: PlayerState | null = null;
   private lastSentAt = -Infinity;
   private trailing: ReturnType<typeof setTimeout> | undefined;
@@ -61,14 +66,28 @@ export class SelfAim {
 
   /** Call once per animation frame (and whenever something may have changed). */
   tick(): void {
+    if (!this.enabled) return;
     const place = this.sv.place();
     if (!place) return;
-    const state: PlayerState = { pano: place.pano, latLng: place.latLng, aim: this.aim(), mode: 'street' };
+    const onMap = this.mapCursor !== null;
+    const state: PlayerState = {
+      pano: place.pano,
+      latLng: place.latLng,
+      aim: onMap ? null : this.aim(),
+      mode: onMap ? 'map' : 'street',
+      mapCursor: this.mapCursor,
+    };
     if (sameState(this.latest ?? this.lastSent, state)) return;
     this.latest = state;
     const wait = this.lastSentAt + MIN_INTERVAL_MS - performance.now();
     if (wait <= 0) this.flush();
     else if (this.trailing === undefined) this.trailing = setTimeout(() => this.flush(), wait);
+  }
+
+  /** Forget what was sent, so the next tick sends a fresh state (others clear states between phases). */
+  reset(): void {
+    this.lastSent = null;
+    this.latest = null;
   }
 
   private flush() {

@@ -1,29 +1,60 @@
 /**
  * The host's authoritative game state. Runs only in the host's browser.
- * Owns the roster, colours, latest player states and the start panorama,
- * and relays each player's state to everyone else.
+ *
+ * Phases: lobby → round → reveal → round → … → final → lobby.
+ * Owns the roster, colours, settings, chat, latest player states, each round's
+ * private pins and the scores, and relays each player's state to everyone else.
  */
+import type { LatLng } from '../geo/geo';
 import type { Transport } from '../net/transport';
 import { pickColour } from './palette';
 import {
   cleanName,
-  parseToHost,
+  DEFAULT_SETTINGS,
+  ROUND_CHOICES,
+  SCORING_CHOICES,
+  TIME_CHOICES,
+  type ChatLine,
+  type FinalInfo,
   type FromHost,
+  type Phase,
   type PlayerState,
+  type RevealInfo,
   type RosterEntry,
-  type StartSpot,
+  type RoundInfo,
+  type Settings,
   type ToHost,
 } from './protocol';
+import { parseToHost } from './protocol';
+import { scoreRound, standings, type RoundScore } from './scoring';
 
 /** Peer id used for the host's own in-process client. */
 export const LOCAL_PEER = '@local';
 /** Most players a game holds, connected or remembered (well under the protocol's roster limit). */
 export const MAX_PLAYERS = 16;
+export const CHAT_HISTORY = 50;
+
+export interface PickedLocation {
+  panoId: string;
+  latLng: LatLng;
+  heading: number;
+}
 
 interface Player {
   entry: RosterEntry;
   peer: string | null;
   state: PlayerState | null;
+}
+
+interface Pin {
+  latLng: LatLng | null;
+  locked: boolean;
+}
+
+interface CurrentRound {
+  base: Omit<RoundInfo, 'remainingMs'>;
+  deadline: number | null;
+  pins: Map<string, Pin>;
 }
 
 export interface HubOptions {
@@ -32,16 +63,40 @@ export interface HubOptions {
   host: { name: string; clientId: string };
   /** Delivers host messages to the host's own GameClient. */
   deliverLocal: (m: FromHost) => void;
+  /** Finds the next round's location (Street View lookups). */
+  pickLocation: () => Promise<PickedLocation>;
+  now?: () => number;
+  /** Schedule `fn` after `ms`; returns a cancel function. */
+  setTimer?: (fn: () => void, ms: number) => () => void;
 }
+
+const defaultTimer = (fn: () => void, ms: number) => {
+  const t = setTimeout(fn, ms);
+  return () => clearTimeout(t);
+};
 
 export class Hub {
   private players = new Map<string, Player>();
   private peers = new Map<string, string>();
-  private start: StartSpot | null = null;
   private readonly hostId: string;
   private readonly unsubs: (() => void)[] = [];
+  private readonly now: () => number;
+  private readonly setTimer: (fn: () => void, ms: number) => () => void;
+
+  private _phase: Phase = 'lobby';
+  private _settings: Settings = { ...DEFAULT_SETTINGS };
+  private round: CurrentRound | null = null;
+  private cancelTimer: (() => void) | null = null;
+  private scores: RoundScore[] = [];
+  private reveal: RevealInfo | null = null;
+  private final: FinalInfo | null = null;
+  private chat: ChatLine[] = [];
+  private _busy = false;
+  private closed = false;
 
   constructor(private opts: HubOptions) {
+    this.now = opts.now ?? Date.now;
+    this.setTimer = opts.setTimer ?? defaultTimer;
     this.hostId = opts.host.clientId;
     const c = pickColour([]);
     this.players.set(this.hostId, {
@@ -62,29 +117,179 @@ export class Hub {
   get roster(): RosterEntry[] {
     return [...this.players.values()].map((p) => ({ ...p.entry }));
   }
+  get phase(): Phase {
+    return this._phase;
+  }
+  get settings(): Settings {
+    return { ...this._settings };
+  }
+  /** True while the next location is being looked up. */
+  get busy(): boolean {
+    return this._busy;
+  }
 
   receive(peer: string, msg: ToHost): void {
+    if (this.closed) return;
+    // Rounds also end on incoming traffic, so a throttled background host tab can't stall them.
+    this.tick();
     if (msg.t === 'hello') return this.hello(peer, msg.name, msg.clientId);
     const id = peer === LOCAL_PEER ? this.hostId : this.peers.get(peer);
     const player = id ? this.players.get(id) : undefined;
     if (!id || !player) return;
-    player.state = msg.state;
-    const out: FromHost = { t: 'state', id, state: msg.state };
-    for (const p of this.players.values()) {
-      if (p.peer && p.peer !== peer && p.peer !== LOCAL_PEER) this.opts.transport.send(p.peer, out);
+    switch (msg.t) {
+      case 'state': {
+        player.state = msg.state;
+        const out: FromHost = { t: 'state', id, state: msg.state };
+        for (const p of this.players.values()) {
+          if (p.peer && p.peer !== peer && p.peer !== LOCAL_PEER) this.opts.transport.send(p.peer, out);
+        }
+        if (peer !== LOCAL_PEER) this.opts.deliverLocal(out);
+        return;
+      }
+      case 'pin':
+        return this.pin(id, msg.latLng, msg.locked);
+      case 'chat': {
+        const line: ChatLine = { id, name: player.entry.name, color: player.entry.color, text: msg.text, at: this.now() };
+        this.chat.push(line);
+        if (this.chat.length > CHAT_HISTORY) this.chat.splice(0, this.chat.length - CHAT_HISTORY);
+        this.sendAll({ t: 'chat', line });
+        return;
+      }
     }
-    if (peer !== LOCAL_PEER) this.opts.deliverLocal(out);
   }
 
-  setStart(start: StartSpot): void {
-    this.start = start;
-    this.sendAll({ t: 'start', start });
+  /** Host only, in the lobby (or on the results screen before going back). */
+  setSettings(s: Partial<Settings>): void {
+    if (this._phase === 'round' || this._phase === 'reveal') return;
+    const next = { ...this._settings, ...s };
+    if (!(ROUND_CHOICES as readonly number[]).includes(next.rounds)) next.rounds = this._settings.rounds;
+    if (!(TIME_CHOICES as readonly number[]).includes(next.roundSeconds)) next.roundSeconds = this._settings.roundSeconds;
+    if (!SCORING_CHOICES.includes(next.scoring)) next.scoring = this._settings.scoring;
+    this._settings = next;
+    this.sendAll({ t: 'settings', settings: this.settings });
+  }
+
+  async startGame(): Promise<void> {
+    if (this._phase === 'round' || this._phase === 'reveal' || this._busy) return;
+    this.scores = [];
+    this.final = null;
+    await this.startRound(1);
+  }
+
+  /** From the reveal: the next round, or the final results after the last one. */
+  async nextRound(): Promise<void> {
+    if (this._phase !== 'reveal' || !this.reveal || this._busy) return;
+    if (this.reveal.index >= this.reveal.total) return this.showFinal();
+    await this.startRound(this.reveal.index + 1);
+  }
+
+  /** Everyone back to the lobby. */
+  toLobby(): void {
+    this.stopTimer();
+    this._phase = 'lobby';
+    this.round = null;
+    this.reveal = null;
+    this.final = null;
+    this.clearStates();
+    this.sendAll({ t: 'lobby', settings: this.settings });
+  }
+
+  /** End the round early if everyone has locked in or time is up. Safe to call often. */
+  tick(): void {
+    const r = this.round;
+    if (this._phase !== 'round' || !r) return;
+    const timeUp = r.deadline !== null && this.now() >= r.deadline;
+    const connected = [...this.players.values()].filter((p) => p.entry.connected);
+    const allLocked = connected.length > 0 && connected.every((p) => r.pins.get(p.entry.id)?.locked);
+    if (timeUp || allLocked) this.endRound();
   }
 
   close(reason: string): void {
     this.sendAll({ t: 'ended', reason });
+    this.stopTimer();
+    this.closed = true;
     for (const u of this.unsubs.splice(0)) u();
   }
+
+  // ---------- rounds ----------
+
+  private async startRound(index: number) {
+    this._busy = true;
+    let loc: PickedLocation;
+    try {
+      loc = await this.opts.pickLocation();
+    } finally {
+      this._busy = false;
+    }
+    if (this.closed) return;
+    this.stopTimer();
+    const total = this._settings.rounds;
+    const ms = this._settings.roundSeconds * 1000;
+    this.round = {
+      base: { index, total, panoId: loc.panoId, latLng: loc.latLng, heading: loc.heading },
+      deadline: ms > 0 ? this.now() + ms : null,
+      pins: new Map(),
+    };
+    this.reveal = null;
+    this._phase = 'round';
+    this.clearStates();
+    if (ms > 0) this.cancelTimer = this.setTimer(() => this.tick(), ms + 50);
+    this.sendAll({ t: 'round', round: this.roundInfo()! });
+  }
+
+  private roundInfo(): RoundInfo | null {
+    const r = this.round;
+    if (!r) return null;
+    return { ...r.base, remainingMs: r.deadline === null ? null : Math.max(0, r.deadline - this.now()) };
+  }
+
+  private lockedIds(): string[] {
+    return this.round ? [...this.round.pins.entries()].filter(([, p]) => p.locked).map(([id]) => id) : [];
+  }
+
+  private pin(id: string, latLng: LatLng | null, locked: boolean) {
+    const r = this.round;
+    if (this._phase !== 'round' || !r) return;
+    const before = r.pins.get(id)?.locked ?? false;
+    r.pins.set(id, { latLng, locked: locked && latLng !== null });
+    if (before !== (locked && latLng !== null)) this.sendAll({ t: 'locked', ids: this.lockedIds() });
+    this.tick();
+  }
+
+  private endRound() {
+    const r = this.round;
+    if (!r) return;
+    this.stopTimer();
+    // Everyone still here takes part; anyone who left but had pinned still counts.
+    const ids = [...this.players.values()].filter((p) => p.entry.connected || r.pins.get(p.entry.id)?.latLng).map((p) => p.entry.id);
+    const score = scoreRound(
+      r.base.latLng,
+      ids.map((id) => ({ id, pin: r.pins.get(id)?.latLng ?? null })),
+      this._settings.scoring,
+    );
+    this.scores.push(score);
+    this.reveal = { index: r.base.index, total: r.base.total, score };
+    this._phase = 'reveal';
+    this.sendAll({ t: 'reveal', reveal: this.reveal });
+  }
+
+  private showFinal() {
+    this.final = { scoring: this._settings.scoring, standings: standings(this.scores, this._settings.scoring) };
+    this.round = null;
+    this._phase = 'final';
+    this.sendAll({ t: 'final', final: this.final });
+  }
+
+  private stopTimer() {
+    this.cancelTimer?.();
+    this.cancelTimer = null;
+  }
+
+  private clearStates() {
+    for (const p of this.players.values()) p.state = null;
+  }
+
+  // ---------- players ----------
 
   private hello(peer: string, name: string, clientId: string) {
     if (peer === LOCAL_PEER || clientId === this.hostId) return;
@@ -142,12 +347,27 @@ export class Hub {
     p.state = null;
     p.entry.connected = false;
     this.sendRoster();
+    // The round may now be waiting only on people who have locked in.
+    this.tick();
   }
 
   private welcomeFor(id: string): FromHost {
     const states: Record<string, PlayerState> = Object.create(null);
     for (const [pid, p] of this.players) if (pid !== id && p.state && p.entry.connected) states[pid] = p.state;
-    return { t: 'welcome', you: id, mapsKey: this.opts.mapsKey, roster: this.roster, start: this.start, states };
+    return {
+      t: 'welcome',
+      you: id,
+      mapsKey: this.opts.mapsKey,
+      roster: this.roster,
+      states,
+      phase: this._phase,
+      settings: this.settings,
+      round: this._phase === 'round' ? this.roundInfo() : null,
+      locked: this._phase === 'round' ? this.lockedIds() : [],
+      reveal: this._phase === 'reveal' ? this.reveal : null,
+      final: this._phase === 'final' ? this.final : null,
+      chat: [...this.chat],
+    };
   }
 
   private sendRoster() {
