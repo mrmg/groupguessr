@@ -116,6 +116,16 @@ describe('standings', () => {
     expect(s.team).toEqual({ points: 5000, miles: 0 + NO_GUESS_MILES });
   });
 
+  it('charges rounds a player missed as no guess in miles mode', () => {
+    const r = [
+      scoreRound(PARIS, [{ id: 'stay', pin: LONDON }, { id: 'leave', pin: LONDON }], 'miles'),
+      scoreRound(PARIS, [{ id: 'stay', pin: LONDON }], 'miles'),
+    ];
+    const s = standings(r, 'miles');
+    expect(s.players.map((p) => p.id)).toEqual(['stay', 'leave']);
+    expect(s.players[1]!.miles).toBeCloseTo(kmToMiles(haversineKm(LONDON, PARIS)) + NO_GUESS_MILES, 6);
+  });
+
   it('includes players who only took part in some rounds', () => {
     const s = standings([...rounds, scoreRound(PARIS, [{ id: 'late', pin: PARIS }], 'points')], 'points');
     expect(s.players.find((p) => p.id === 'late')!.points).toBe(5000);

@@ -92,13 +92,18 @@ export interface Standings {
 }
 
 export function standings(rounds: readonly RoundScore[], mode: ScoringMode): Standings {
+  // Everyone who played any round is ranked over every round: a round you missed
+  // scores no points and counts as a no-guess in miles, so leaving never helps.
+  const ids = new Set(rounds.flatMap((r) => r.results.map((x) => x.id)));
   const totals = new Map<string, { points: number; miles: number }>();
+  for (const id of ids) totals.set(id, { points: 0, miles: 0 });
   for (const r of rounds) {
-    for (const res of r.results) {
-      const t = totals.get(res.id) ?? { points: 0, miles: 0 };
-      t.points += res.points;
-      t.miles += res.miles ?? NO_GUESS_MILES;
-      totals.set(res.id, t);
+    const byId = new Map(r.results.map((x) => [x.id, x]));
+    for (const id of ids) {
+      const res = byId.get(id);
+      const t = totals.get(id)!;
+      t.points += res?.points ?? 0;
+      t.miles += res?.miles ?? NO_GUESS_MILES;
     }
   }
   const byMiles = mode === 'miles';

@@ -25,6 +25,7 @@ const welcome = {
   settings: DEFAULT_SETTINGS,
   round: null,
   locked: [],
+  yourPin: null,
   reveal: null,
   final: null,
   chat: [chatLine],
@@ -81,7 +82,7 @@ describe('parseFromHost', () => {
   it('accepts every host message', () => {
     const msgs = [
       welcome,
-      { ...welcome, phase: 'round', round, locked: ['h'] },
+      { ...welcome, phase: 'round', round, locked: ['h'], yourPin: { latLng: { lat: 1, lng: 2 }, locked: true } },
       { ...welcome, phase: 'reveal', reveal },
       { ...welcome, phase: 'final', final },
       { t: 'roster', roster },
@@ -104,6 +105,7 @@ describe('parseFromHost', () => {
       { t: 'state', id: 3, state },
       { ...welcome, states: { h: { pano: 1 } } },
       { ...welcome, phase: 'party' },
+      { ...welcome, yourPin: { latLng: { lat: 1, lng: 2 } } },
       { ...welcome, round: { index: 1 } },
       { t: 'settings', settings: { rounds: 11, roundSeconds: 60, scoring: 'points' } },
       { t: 'settings', settings: { rounds: 2, roundSeconds: 60, scoring: 'golf' } },

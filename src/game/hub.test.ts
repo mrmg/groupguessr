@@ -356,6 +356,40 @@ describe('Hub', () => {
       expect(a.client.round!.index).toBe(1);
     });
 
+    it('restores a returning player’s own pin, privately', async () => {
+      const a = joiner(net, 'a', 'Ann');
+      const b = joiner(net, 'b', 'Bob');
+      await hub.startGame();
+      a.client.sendPin(LONDON, true);
+      a.t.close();
+      const again = joiner(net, 'a2', 'Ann', 'cid-a');
+      expect(again.client.myPin).toEqual({ latLng: LONDON, locked: true });
+      expect(b.client.myPin).toBeNull();
+      expect(JSON.stringify(b.received)).not.toContain(String(LONDON.lat));
+    });
+
+    it('stops an old tab when the same player joins from a new one', () => {
+      const a = joiner(net, 'a', 'Ann');
+      joiner(net, 'a2', 'Ann', 'cid-a');
+      expect(a.client.endedReason).toMatch(/another tab/);
+    });
+
+    it('does not deal a round if everyone went back to the lobby while a spot was being found', async () => {
+      let release: (l: PickedLocation) => void = () => {};
+      const slow = new Hub({
+        transport: net.host('host3'),
+        mapsKey: 'k',
+        host: { name: 'H', clientId: 'h3' },
+        deliverLocal: () => {},
+        pickLocation: () => new Promise((r) => (release = r)),
+      });
+      const starting = slow.startGame();
+      slow.toLobby();
+      release({ panoId: 'late', latLng: PARIS, heading: 0 });
+      await starting;
+      expect(slow.phase).toBe('lobby');
+    });
+
     it('ignores pins outside a round and settings changes during one', async () => {
       hostClient.sendPin(PARIS, true);
       expect(hostClient.locked.size).toBe(0);

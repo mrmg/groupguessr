@@ -63,6 +63,11 @@ export interface FinalInfo {
   standings: Standings;
 }
 
+export interface MyPin {
+  latLng: LatLng;
+  locked: boolean;
+}
+
 export interface ChatLine {
   id: string;
   name: string;
@@ -88,6 +93,8 @@ export type FromHost =
       settings: Settings;
       round: RoundInfo | null;
       locked: string[];
+      /** Only ever sent to its owner: their own pin, so a refresh mid-round keeps it. */
+      yourPin: MyPin | null;
       reveal: RevealInfo | null;
       final: FinalInfo | null;
       chat: ChatLine[];
@@ -280,6 +287,13 @@ export function parseFromHost(raw: unknown): FromHost | null {
       if (!isId(raw.you) || !isStr(raw.mapsKey, 200) || !r || !s || !locked || !chat || !isObj(raw.states) || !PHASES.includes(raw.phase))
         return null;
       const round = raw.round === null ? null : roundInfo(raw.round);
+      let yourPin: MyPin | null = null;
+      if (raw.yourPin !== null && raw.yourPin !== undefined) {
+        const yp = raw.yourPin;
+        const ll = isObj(yp) ? latLng(yp.latLng) : null;
+        if (!isObj(yp) || !ll || typeof yp.locked !== 'boolean') return null;
+        yourPin = { latLng: ll, locked: yp.locked };
+      }
       const reveal = raw.reveal === null ? null : revealInfo(raw.reveal);
       const final = raw.final === null ? null : finalInfo(raw.final);
       if ((raw.round !== null && !round) || (raw.reveal !== null && !reveal) || (raw.final !== null && !final)) return null;
@@ -299,6 +313,7 @@ export function parseFromHost(raw: unknown): FromHost | null {
         settings: s,
         round,
         locked,
+        yourPin,
         reveal,
         final,
         chat,

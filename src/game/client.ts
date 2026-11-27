@@ -8,6 +8,7 @@ import {
   type ChatLine,
   type FinalInfo,
   type FromHost,
+  type MyPin,
   type Phase,
   type PlayerState,
   type RevealInfo,
@@ -31,6 +32,8 @@ export class GameClient {
   /** Local clock time when the round ends, or null with no limit. */
   deadline: number | null = null;
   locked = new Set<string>();
+  /** My own pin as the host last had it (restored after a refresh mid-round). */
+  myPin: MyPin | null = null;
   reveal: RevealInfo | null = null;
   final: FinalInfo | null = null;
   chat: ChatLine[] = [];
@@ -51,6 +54,7 @@ export class GameClient {
   }
 
   sendPin(latLng: LatLng | null, locked: boolean): void {
+    this.myPin = latLng ? { latLng, locked } : null;
     this.send({ t: 'pin', latLng, locked });
   }
 
@@ -85,6 +89,7 @@ export class GameClient {
         this.settings = m.settings;
         this.setRound(m.round);
         this.locked = new Set(m.locked);
+        this.myPin = m.yourPin;
         this.reveal = m.reveal;
         this.final = m.final;
         this.chat = m.chat;
@@ -149,6 +154,7 @@ export class GameClient {
     this.phase = phase;
     this.states.clear();
     this.locked.clear();
+    this.myPin = null;
     this.reveal = null;
     this.final = null;
   }

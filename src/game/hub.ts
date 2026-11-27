@@ -17,6 +17,7 @@ import {
   type ChatLine,
   type FinalInfo,
   type FromHost,
+  type MyPin,
   type Phase,
   type PlayerState,
   type RevealInfo,
@@ -93,6 +94,8 @@ export class Hub {
   private chat: ChatLine[] = [];
   private _busy = false;
   private closed = false;
+  /** Bumped when the game moves on, so a slow location lookup can't deal a stale round. */
+  private generation = 0;
 
   constructor(private opts: HubOptions) {
     this.now = opts.now ?? Date.now;
@@ -171,8 +174,6 @@ export class Hub {
 
   async startGame(): Promise<void> {
     if (this._phase === 'round' || this._phase === 'reveal' || this._busy) return;
-    this.scores = [];
-    this.final = null;
     await this.startRound(1);
   }
 
@@ -185,6 +186,7 @@ export class Hub {
 
   /** Everyone back to the lobby. */
   toLobby(): void {
+    this.generation++;
     this.stopTimer();
     this._phase = 'lobby';
     this.round = null;
@@ -205,6 +207,7 @@ export class Hub {
   }
 
   close(reason: string): void {
+    this.generation++;
     this.sendAll({ t: 'ended', reason });
     this.stopTimer();
     this.closed = true;
@@ -215,13 +218,19 @@ export class Hub {
 
   private async startRound(index: number) {
     this._busy = true;
+    const gen = this.generation;
     let loc: PickedLocation;
     try {
       loc = await this.opts.pickLocation();
     } finally {
       this._busy = false;
     }
-    if (this.closed) return;
+    if (this.closed || gen !== this.generation) return;
+    if (index === 1) {
+      // A new game: only forget the last one once the first round is definitely starting.
+      this.scores = [];
+      this.final = null;
+    }
     this.stopTimer();
     const total = this._settings.rounds;
     const ms = this._settings.roundSeconds * 1000;
@@ -295,7 +304,11 @@ export class Hub {
     if (peer === LOCAL_PEER || clientId === this.hostId) return;
     let player = this.players.get(clientId);
     if (player) {
-      if (player.peer && player.peer !== peer) this.peers.delete(player.peer);
+      if (player.peer && player.peer !== peer && player.peer !== LOCAL_PEER) {
+        // Same player from a new tab (or a refresh before the old link dropped): stop the old one.
+        this.opts.transport.send(player.peer, { t: 'ended', reason: 'You joined this game from another tab, so this one has stopped.' } satisfies FromHost);
+        this.peers.delete(player.peer);
+      }
       player.peer = peer;
       player.entry.name = name;
       // Keep their colour unless someone else picked it up while they were away.
@@ -364,10 +377,16 @@ export class Hub {
       settings: this.settings,
       round: this._phase === 'round' ? this.roundInfo() : null,
       locked: this._phase === 'round' ? this.lockedIds() : [],
+      yourPin: this.yourPin(id),
       reveal: this._phase === 'reveal' ? this.reveal : null,
       final: this._phase === 'final' ? this.final : null,
       chat: [...this.chat],
     };
+  }
+
+  private yourPin(id: string): MyPin | null {
+    const pin = this._phase === 'round' ? this.round?.pins.get(id) : undefined;
+    return pin?.latLng ? { latLng: pin.latLng, locked: pin.locked } : null;
   }
 
   private sendRoster() {
