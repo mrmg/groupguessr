@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { cursorSize, directionTo, layoutCursor, smoothAim, smoothLatLng, type Observer } from './cursor-model';
-import { dirToScreen, type View } from './projection';
+import { dirToScreen, screenToDir, type View } from './projection';
 
 const view: View = { heading: 0, pitch: 0, fov: 90, width: 1000, height: 600 };
 const here = { lat: 51.5, lng: -0.12 };
@@ -82,7 +82,36 @@ describe('layoutCursor', () => {
   });
 });
 
+describe('near-plane edge cases', () => {
+  it('clips a ring that straddles the camera plane instead of dropping it', () => {
+    const wide: Observer = { ...me, view: { ...view, heading: 90, fov: 170 } };
+    // 2.6 m east and 0.4 m north: part of the ring is behind the camera plane.
+    const subject = { latLng: { lat: here.lat + 0.4 / 111_195, lng: here.lng + 2.6 / (111_195 * Math.cos((here.lat * Math.PI) / 180)) }, pano: 'P9', aim: null };
+    const l = layoutCursor(wide, subject);
+    expect(l.ring).not.toBeNull();
+    expect(l.ring!.length).toBeGreaterThanOrEqual(3);
+    for (const p of l.ring!) expect(Number.isFinite(p.x) && Number.isFinite(p.y)).toBe(true);
+  });
+  it('shows a same-pano cursor aimed at the very edge of a wide view', () => {
+    const v: View = { heading: 0, pitch: 0, fov: 170, width: 400, height: 800 };
+    const aim = screenToDir(v, 390, 790);
+    const l = layoutCursor({ view: v, latLng: here, pano: 'P0' }, { latLng: here, pano: 'P0', aim });
+    expect(l.cursor).not.toBeNull();
+    expect(l.cursor!.x).toBeCloseTo(390, 4);
+    expect(l.cursor!.y).toBeCloseTo(790, 4);
+  });
+});
+
 describe('smoothing', () => {
+  it('keeps longitude in range across the antimeridian', () => {
+    let p = { lat: 0, lng: 179.9 };
+    for (let i = 0; i < 50; i++) {
+      p = smoothLatLng(p, { lat: 0, lng: -179.9 }, 1 / 30);
+      expect(p.lng).toBeGreaterThanOrEqual(-180);
+      expect(p.lng).toBeLessThanOrEqual(180);
+    }
+    expect(p.lng).toBeCloseTo(-179.9, 3);
+  });
   it('turns the short way across north', () => {
     const a = smoothAim({ heading: 350, pitch: 0 }, { heading: 10, pitch: 10 }, 0.05);
     expect(a.heading > 350 || a.heading < 10).toBe(true);

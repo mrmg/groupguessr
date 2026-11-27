@@ -69,7 +69,8 @@ export function layoutCursor(me: Observer, other: Subject): CursorLayout {
     const d = dirToVec(other.aim.heading, other.aim.pitch);
     const rel: Vec3 = [off.x + d[0] * CURSOR_REACH, off.y + d[1] * CURSOR_REACH, d[2] * CURSOR_REACH];
     cursorCam = cameraSpace(view, rel);
-    if (cursorCam[2] >= CURSOR_NEAR) {
+    // On the same spot the cursor is exactly their pointing direction, so any point in front will do.
+    if (cursorCam[2] >= (apart ? CURSOR_NEAR : 1e-6)) {
       const p = project(view, fl, cursorCam);
       const distance = Math.hypot(rel[0], rel[1], rel[2]);
       cursor = { x: p.x, y: p.y, distance, size: cursorSize(distance, fl, view.width / 2) };
@@ -78,17 +79,13 @@ export function layoutCursor(me: Observer, other: Subject): CursorLayout {
 
   let ring: CursorLayout['ring'] = null;
   if (apart) {
-    const pts: { x: number; y: number }[] = [];
+    const cam: Vec3[] = [];
     for (let i = 0; i < RING_POINTS; i++) {
       const a = (i / RING_POINTS) * Math.PI * 2;
-      const c = cameraSpace(view, [off.x + Math.cos(a) * RING_RADIUS, off.y + Math.sin(a) * RING_RADIUS, 0.04 - EYE]);
-      if (c[2] < RING_NEAR) {
-        pts.length = 0;
-        break;
-      }
-      pts.push(project(view, fl, c));
+      cam.push(cameraSpace(view, [off.x + Math.cos(a) * RING_RADIUS, off.y + Math.sin(a) * RING_RADIUS, 0.04 - EYE]));
     }
-    ring = pts.length === RING_POINTS ? pts : null;
+    const clipped = clipPolygon(cam, RING_NEAR);
+    ring = clipped.length >= 3 ? clipped.map((c) => project(view, fl, c)) : null;
   }
 
   let line: CursorLayout['line'] = null;
@@ -116,9 +113,23 @@ export function directionTo(me: { latLng: LatLng; pano: string }, other: Subject
 }
 
 /** Move `behind` toward `front` until it sits on the near plane. */
-function clip(behind: Vec3, front: Vec3): Vec3 {
-  const t = (LINE_NEAR - behind[2]) / (front[2] - behind[2]);
-  return [behind[0] + (front[0] - behind[0]) * t, behind[1] + (front[1] - behind[1]) * t, LINE_NEAR];
+function clip(behind: Vec3, front: Vec3, near = LINE_NEAR): Vec3 {
+  const t = (near - behind[2]) / (front[2] - behind[2]);
+  return [behind[0] + (front[0] - behind[0]) * t, behind[1] + (front[1] - behind[1]) * t, near];
+}
+
+/** Sutherland–Hodgman clip of a camera-space polygon against the plane z = near. */
+function clipPolygon(pts: Vec3[], near: number): Vec3[] {
+  const out: Vec3[] = [];
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i]!;
+    const b = pts[(i + 1) % pts.length]!;
+    const aIn = a[2] >= near;
+    const bIn = b[2] >= near;
+    if (aIn) out.push(a);
+    if (aIn !== bIn) out.push(aIn ? clip(b, a, near) : clip(a, b, near));
+  }
+  return out;
 }
 
 const factor = (dt: number, rate: number) => 1 - Math.exp(-Math.max(0, dt) * rate);
@@ -133,5 +144,8 @@ export function smoothAim(cur: Aim, target: Aim, dt: number, rate = 12): Aim {
 
 export function smoothLatLng(cur: LatLng, target: LatLng, dt: number, rate = 8): LatLng {
   const k = factor(dt, rate);
-  return { lat: cur.lat + (target.lat - cur.lat) * k, lng: cur.lng + angleDiffDeg(cur.lng, target.lng) * k };
+  let lng = cur.lng + angleDiffDeg(cur.lng, target.lng) * k;
+  if (lng > 180) lng -= 360;
+  else if (lng < -180) lng += 360;
+  return { lat: cur.lat + (target.lat - cur.lat) * k, lng };
 }
