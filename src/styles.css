@@ -794,7 +794,7 @@ button.primary:hover {
   overflow-wrap: anywhere;
 }
 .chat-log:empty::before {
-  content: 'Chat with everyone here while you wait.';
+  content: 'Say something to everyone here.';
   color: var(--muted);
 }
 .chat-form {
