@@ -6,7 +6,8 @@ import { Peer, type DataConnection, type PeerError } from 'peerjs';
 import { randomId } from '../util/ids';
 import { Listeners, TransportError, type Transport } from './transport';
 
-const JOIN_TIMEOUT_MS = 20_000;
+// Generous: on locked-down networks WebRTC may need the relay (TURN) server, which can take a while.
+const JOIN_TIMEOUT_MS = 45_000;
 const HOST_OPEN_TIMEOUT_MS = 15_000;
 /** How long an ICE "disconnected" state may last before we treat the player as gone. */
 const ICE_GRACE_MS = 8_000;
