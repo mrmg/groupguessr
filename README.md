@@ -6,16 +6,24 @@ A Street View guessing game for a small team. Everyone plays on their own laptop
 
 **Play:** https://mrmg.github.io/groupguessr/
 
-Status: milestone 1 (cursor spike). Everyone joins, starts at the same spot, walks around freely and sees each other's cursors. Guessing, rounds and scoring come next.
-
 ## How to play
 
 1. The host opens the site, enters a name, pastes a Google Maps key (see below) and clicks **Host a game**.
-2. The host clicks **Copy invite link** and sends it to colleagues.
-3. Colleagues open the link, enter a name and click **Join game**.
-4. Drag to look around, click the road to move, scroll to zoom. Click a name in the top-right list to turn towards that person's cursor. The host can press **New spot** to move everyone somewhere new.
+2. Everyone lands in the **lobby**: a drawn street you can walk around while you wait, with everyone's cursors, a player list and a chat box. The host clicks **Copy invite link** and sends it to colleagues, who open it, enter a name and click **Join game**.
+3. The host picks the number of rounds, the time per round and the scoring, then clicks **Start game**.
+4. Each round, everyone starts on the same road somewhere in the world. Drag to look, click the road to move, scroll to zoom. Click a name in the top-right list to turn towards that person's cursor; click a name tag in the scene to jump to where they're standing.
+5. Hover the map in the bottom-right corner to make it bigger, click to place your pin, then **Guess** to lock in (you can undo until the round ends). Other players see your map cursor while you're on the map, but pins stay hidden until the reveal.
+6. The round ends when everyone has locked in or time runs out. The reveal shows the answer, everyone's pins and how far away they were. After the last round you get the final results, and the host takes everyone back to the lobby to play again.
 
 The host's browser runs the game, so the host should keep their tab open. If the host leaves, the game ends for everyone.
+
+### Scoring
+
+| Mode | How it works |
+|---|---|
+| **Points** | Each guess scores up to 5,000 points: `5000 × e^(−km / 2000)`. Highest total wins. |
+| **Miles away** | Your score is how many miles you were off, added up. Lowest total wins. No pin counts as 12,450 miles (half way round the world). |
+| **Team** | Everyone's pins are averaged into one team guess, which scores points. Individual distances are still shown. |
 
 ## Getting a Google Maps key
 
@@ -29,7 +37,13 @@ The host needs a Maps JavaScript API key. It is pasted into the page at game sta
    - **API restrictions:** Restrict key → Maps JavaScript API only.
 5. Set a daily cap: APIs & Services → Maps JavaScript API → Quotas → **Dynamic Street View** requests per day, e.g. 300.
 
-**Cost.** Dynamic Street View is billed per Street View viewer created. There are 5,000 free per month, then about $14 per 1,000. Each player creates one viewer per session and reuses it (moving with `setPano`), so a session of 10 players uses about 10. Looking up panoramas (`StreetViewService`) is not billed under that SKU. After your first session, check the billing console to confirm walking around does not add charges.
+**Cost.** Each player creates one Street View viewer and one map per session and reuses them for every round, so a session of 10 players uses about 10 of each:
+
+- Dynamic Street View: billed per viewer created; 5,000 free per month, then about $14 per 1,000.
+- Dynamic Maps: billed per map load; 10,000 free per month, then about $7 per 1,000.
+- Finding each round's location (`StreetViewService` lookups) is not billed as Dynamic Street View.
+
+After your first session, check the billing console to confirm walking around and playing several rounds does not add charges.
 
 ## Network
 
@@ -50,9 +64,11 @@ URL options:
 |---|---|
 | `?local` | Uses a `BroadcastChannel` instead of PeerJS, so several tabs in one browser can play together without the network. The invite link keeps the flag. |
 | `?debug` | Shows the calibration overlay (see below). |
-| `?bots=3` | Host only: adds up to 6 practice players that stand on and around your spot and wave their cursors about. |
+| `?bots=3` | Host only: adds up to 6 practice players. They stand on and around your spot, wave their cursors about, and pin a guess a few seconds into each round. |
 
 For example, open `http://localhost:5173/groupguessr/?local&bots=2` in one tab, host, then open the invite link in a second tab.
+
+Round locations come from `src/data/seeds.json` (about 150 ordinary roads in countries with good Street View coverage). Each round picks a seed, moves it up to 20 km, and takes the nearest Google-captured outdoor panorama that looks like a road (it links to neighbours and the links carry a road name), so you start on a street rather than in a plaza or park.
 
 Pushing to `main` runs the tests, builds and deploys to GitHub Pages (`.github/workflows/deploy.yml`).
 
@@ -60,8 +76,9 @@ Pushing to `main` runs the tests, builds and deploys to GitHub Pages (`.github/w
 
 - `src/geo/` pure maths: `projection.ts` (screen ↔ direction ↔ world), `cursor-model.ts` (where and how big to draw a cursor), `geo.ts`, `calibration.ts` (zoom → field of view).
 - `src/net/` the `Transport` interface and its PeerJS, BroadcastChannel and in-memory versions.
-- `src/game/` `protocol.ts` (validated messages), `hub.ts` (the host's authoritative state), `client.ts` (each player's view of it).
-- `src/ui/` Street View wrapper, cursor overlay, HUD, debug overlay, landing page.
+- `src/game/` `protocol.ts` (validated messages), `hub.ts` (the host's authoritative game: lobby, rounds, pins, timer, scores), `client.ts` (each player's view of it), `scoring.ts`, `locations.ts`.
+- `src/lobby/street-scene.ts` the drawn lobby street.
+- `src/ui/` the app's screens: lobby, Street View round, guess map, reveal and results, plus the cursor overlay, HUD and debug overlay.
 
 ## Calibrating the cursor projection
 
