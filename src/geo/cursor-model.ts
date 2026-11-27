@@ -7,7 +7,7 @@
  * they point, and a colleague down the street appears smaller and further off.
  */
 import { angleDiffDeg, normHeading, toLocalMetres, type LatLng } from './geo';
-import { cameraSpace, dirToVec, focalLength, type Vec3, type View } from './projection';
+import { cameraSpace, dirToVec, focalLength, vecToDir, type Direction, type Vec3, type View } from './projection';
 
 export const EYE = 2.5;
 export const CURSOR_REACH = 10;
@@ -105,6 +105,14 @@ export function layoutCursor(me: Observer, other: Subject): CursorLayout {
   }
 
   return { standDistance, cursor, ring, line };
+}
+
+/** The direction I need to look in to see `other`'s cursor (or where they stand, if not pointing). */
+export function directionTo(me: { latLng: LatLng; pano: string }, other: Subject): Direction {
+  const off = other.pano === me.pano ? { x: 0, y: 0 } : toLocalMetres(me.latLng, other.latLng);
+  if (!other.aim) return vecToDir([off.x, off.y, -EYE]);
+  const d = dirToVec(other.aim.heading, other.aim.pitch);
+  return vecToDir([off.x + d[0] * CURSOR_REACH, off.y + d[1] * CURSOR_REACH, d[2] * CURSOR_REACH]);
 }
 
 /** Move `behind` toward `front` until it sits on the near plane. */

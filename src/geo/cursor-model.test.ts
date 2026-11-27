@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cursorSize, layoutCursor, smoothAim, smoothLatLng, type Observer } from './cursor-model';
+import { cursorSize, directionTo, layoutCursor, smoothAim, smoothLatLng, type Observer } from './cursor-model';
 import { dirToScreen, type View } from './projection';
 
 const view: View = { heading: 0, pitch: 0, fov: 90, width: 1000, height: 600 };
@@ -99,5 +99,25 @@ describe('smoothing', () => {
     const p = smoothLatLng({ lat: 0, lng: 0 }, { lat: 1, lng: 1 }, 0.05);
     expect(p.lat).toBeGreaterThan(0);
     expect(p.lat).toBeLessThan(1);
+  });
+});
+
+describe('directionTo', () => {
+  it('looks where a same-pano player points', () => {
+    const d = directionTo(me, { latLng: here, pano: 'P0', aim: { heading: 123, pitch: 7 } });
+    expect(d.heading).toBeCloseTo(123);
+    expect(d.pitch).toBeCloseTo(7);
+  });
+  it('looks at a distant cursor, which then lands at screen centre', () => {
+    const other = { latLng: north(30), pano: 'P9', aim: { heading: 90, pitch: 0 } };
+    const d = directionTo(me, other);
+    const l = layoutCursor({ ...me, view: { ...view, ...d } }, other);
+    expect(l.cursor!.x).toBeCloseTo(500, 6);
+    expect(l.cursor!.y).toBeCloseTo(300, 6);
+  });
+  it('looks down at where they stand when they are not pointing', () => {
+    const d = directionTo(me, { latLng: north(30), pano: 'P9', aim: null });
+    expect(d.heading).toBeCloseTo(0);
+    expect(d.pitch).toBeLessThan(0);
   });
 });

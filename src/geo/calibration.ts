@@ -20,8 +20,15 @@ export function fovForZoom(zoom: number, scale = DEFAULT_FOV_SCALE): number {
   return Math.min(MAX_FOV, Math.max(MIN_FOV, fov));
 }
 
+let cachedScale: number | null = null;
+
 /** Scale chosen in the debug overlay, if any. Safe outside the browser. */
 export function currentFovScale(): number {
+  if (cachedScale === null) cachedScale = loadFovScale();
+  return cachedScale;
+}
+
+function loadFovScale(): number {
   try {
     const raw = globalThis.localStorage?.getItem(FOV_SCALE_KEY);
     const n = raw == null ? NaN : Number(raw);
@@ -32,6 +39,7 @@ export function currentFovScale(): number {
 }
 
 export function saveFovScale(scale: number | null): void {
+  cachedScale = scale ?? DEFAULT_FOV_SCALE;
   try {
     if (scale == null) globalThis.localStorage?.removeItem(FOV_SCALE_KEY);
     else globalThis.localStorage?.setItem(FOV_SCALE_KEY, String(scale));
