@@ -824,3 +824,15 @@ button.primary:hover {
     display: none;
   }
 }
+
+/* chat inside the reveal / results panels */
+.results-chat {
+  width: auto;
+  padding: 0;
+  margin-top: 6px;
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+}
+.results-chat .chat-log {
+  max-height: 140px;
+}

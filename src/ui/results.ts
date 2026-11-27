@@ -4,6 +4,7 @@ import type { GameClient } from '../game/client';
 import type { FinalInfo, RevealInfo, RosterEntry } from '../game/protocol';
 import type { ScoringMode } from '../game/scoring';
 import { el } from '../util/dom';
+import { ChatBox } from './chat-box';
 import { flagEl, pinEl, type Layer, type MapMarker, type WorldMap } from './world-map';
 
 const nf = new Intl.NumberFormat('en-GB');
@@ -30,6 +31,7 @@ export interface ResultsOptions {
 export class ResultsOverlay {
   readonly root: HTMLDivElement;
   private layer: Layer | null = null;
+  private chat: ChatBox;
 
   constructor(
     parent: HTMLElement,
@@ -38,6 +40,7 @@ export class ResultsOverlay {
     this.root = el('div', { class: 'results' });
     this.root.hidden = true;
     parent.append(this.root);
+    this.chat = new ChatBox(opts.client, 'results-chat');
   }
 
   hide(): void {
@@ -119,6 +122,7 @@ export class ResultsOverlay {
           list,
           action,
           note,
+          this.chat.root,
         ),
       ),
     );
@@ -186,6 +190,7 @@ export class ResultsOverlay {
           el('p', { class: 'dim small', text: SCORING_LABEL[f.scoring] }),
           table,
           action,
+          this.chat.root,
         ),
       ),
     );

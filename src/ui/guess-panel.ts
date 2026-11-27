@@ -65,9 +65,13 @@ export class GuessPanel {
 
   /** A fresh round: no pin, map zoomed out, panel back in the corner. */
   startRound(): void {
-    this.pin = null;
-    this.locked = false;
+    // After a refresh mid-round the host hands back my own pin.
+    const mine = this.client.myPin;
+    this.pin = mine?.latLng ?? null;
+    this.locked = mine?.locked ?? false;
     this.active = true;
+    for (const c of this.cursorEls.values()) c.remove();
+    this.cursorEls.clear();
     this.map.mountIn(this.view);
     this.map.reset();
     this.update();
@@ -92,6 +96,11 @@ export class GuessPanel {
       if (!who?.connected || s.mode !== 'map' || !s.mapCursor) continue;
       let cel = this.cursorEls.get(id);
       if (!cel) this.cursorEls.set(id, (cel = mapCursorEl(who.name, who.color, who.ink)));
+      // Names and colours can change if someone rejoins.
+      cel.style.setProperty('--c', who.color);
+      cel.style.setProperty('--ink', who.ink);
+      const tag = cel.querySelector('.tag');
+      if (tag && tag.textContent !== who.name) tag.textContent = who.name;
       markers.push({ key: id, latLng: s.mapCursor, el: cel });
       sig += `|${id}:${s.mapCursor.lat},${s.mapCursor.lng}`;
     }
@@ -102,8 +111,9 @@ export class GuessPanel {
   }
 
   private update() {
-    const connected = this.client.roster.filter((r) => r.connected).length;
-    const n = this.client.locked.size;
+    const here = this.client.roster.filter((r) => r.connected);
+    const connected = here.length;
+    const n = here.filter((r) => this.client.locked.has(r.id)).length;
     this.note.textContent = `${n} of ${connected} locked in · pins stay hidden until the reveal`;
     this.btn.disabled = !this.pin || !this.active;
     this.btn.textContent = !this.pin ? 'Place your pin' : this.locked ? 'Locked in · undo' : 'Guess';

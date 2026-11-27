@@ -58,6 +58,13 @@ export class CursorOverlay {
     this.ctx = this.canvas.getContext('2d')!;
   }
 
+  /** Forget everyone's smoothed positions (new round: nobody should glide in from last round's spot). */
+  clear(): void {
+    for (const t of this.tracks.values()) t.root.remove();
+    this.tracks.clear();
+    this.distances.clear();
+  }
+
   /** Current smoothed state of a player, for "turn to face". */
   subject(id: string): Subject | null {
     const t = this.tracks.get(id);

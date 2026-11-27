@@ -89,6 +89,7 @@ export class GameScreen {
     const r = this.opts.client.round;
     if (!r) return;
     this.sv.setPano(r.panoId, r.heading);
+    this.overlay.clear();
     this.aim.reset();
     this.guess.startRound();
     this.hud.setRound(`Round ${r.index} / ${r.total}`);
@@ -98,8 +99,9 @@ export class GameScreen {
   /** Show and run (round or reveal). Sending my state only happens during rounds. */
   show(sendState: boolean): void {
     this.root.hidden = false;
-    this.aim.enabled = sendState;
+    // Stop the guess map first so a final "off the map" state still goes out.
     if (!sendState) this.guess.stop();
+    this.aim.enabled = sendState;
     if (!this.running) {
       this.running = true;
       this.last = performance.now();
@@ -143,7 +145,7 @@ export class GameScreen {
     this.debug?.frame();
     this.hud.setHeading(this.sv.view().heading);
     if (c.round) this.hud.setRound(`Round ${c.round.index} / ${c.round.total}`);
-    this.hud.setTimer(c.phase === 'round' ? c.remainingMs() : 0);
+    if (c.phase === 'round') this.hud.setTimer(c.remainingMs());
     if (now - this.lastRoster > 250) {
       this.lastRoster = now;
       this.roster.update(this.overlay.distances);

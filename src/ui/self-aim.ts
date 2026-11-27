@@ -86,6 +86,8 @@ export class SelfAim {
 
   /** Forget what was sent, so the next tick sends a fresh state (others clear states between phases). */
   reset(): void {
+    clearTimeout(this.trailing);
+    this.trailing = undefined;
     this.lastSent = null;
     this.latest = null;
   }
@@ -93,6 +95,10 @@ export class SelfAim {
   private flush() {
     clearTimeout(this.trailing);
     this.trailing = undefined;
+    if (!this.enabled) {
+      this.latest = null;
+      return;
+    }
     if (!this.latest) return;
     this.lastSent = this.latest;
     this.latest = null;

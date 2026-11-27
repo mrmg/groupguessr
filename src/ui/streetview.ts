@@ -69,18 +69,22 @@ export class StreetView implements Viewer {
   }
 
   /** Jump to someone's panorama; if that id doesn't load here, find the nearest one to their position. */
+  private pendingJump: google.maps.MapsEventListener | null = null;
+
   goTo(place: Place): void {
     if (place.pano === this.panorama.getPano()) return;
+    this.pendingJump?.remove();
     const fallback = () => {
       new google.maps.StreetViewService()
         .getPanorama({ location: place.latLng, radius: 30, preference: google.maps.StreetViewPreference.NEAREST })
         .then(({ data }) => data.location?.pano && this.panorama.setPano(data.location.pano))
         .catch(() => undefined);
     };
-    const l = this.panorama.addListener('status_changed', () => {
+    const l = (this.pendingJump = this.panorama.addListener('status_changed', () => {
       l.remove();
+      if (this.pendingJump === l) this.pendingJump = null;
       if (this.panorama.getStatus() !== 'OK') fallback();
-    });
+    }));
     this.panorama.setPano(place.pano);
   }
 

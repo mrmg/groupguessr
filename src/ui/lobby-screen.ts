@@ -4,10 +4,11 @@
  */
 import { directionTo } from '../geo/cursor-model';
 import type { GameClient } from '../game/client';
-import { MAX_CHAT, ROUND_CHOICES, SCORING_CHOICES, TIME_CHOICES, type ChatLine, type Settings } from '../game/protocol';
+import { ROUND_CHOICES, SCORING_CHOICES, TIME_CHOICES, type Settings } from '../game/protocol';
 import type { ScoringMode } from '../game/scoring';
 import { LobbyScene } from '../lobby/street-scene';
 import { el } from '../util/dom';
+import { ChatBox } from './chat-box';
 import { CursorOverlay } from './cursor-overlay';
 import { copyInvite } from './hud';
 import { RosterPanel } from './roster-panel';
@@ -32,7 +33,6 @@ export class LobbyScreen {
   private overlay: CursorOverlay;
   private aim: SelfAim;
   private roster: RosterPanel;
-  private chatLog: HTMLOListElement;
   private settingsBox: HTMLDivElement;
   private toastEl: HTMLDivElement;
   private toastTimer: ReturnType<typeof setTimeout> | undefined;
@@ -40,7 +40,6 @@ export class LobbyScreen {
   private last = performance.now();
   private lastRoster = 0;
   private running = false;
-  private lastLine: ChatLine | null = null;
 
   constructor(
     parent: HTMLElement,
@@ -99,17 +98,7 @@ export class LobbyScreen {
     }
 
     // Bottom-left: chat.
-    this.chatLog = el('ol', { class: 'chat-log', 'aria-live': 'polite' });
-    const input = el('input', { type: 'text', maxlength: String(MAX_CHAT), placeholder: 'Say something…', 'aria-label': 'Chat message', autocomplete: 'off' });
-    const form = el('form', { class: 'chat-form' }, input, el('button', { class: 'btn', type: 'submit', text: 'Send' }));
-    form.addEventListener('submit', (e) => {
-      e.preventDefault();
-      const text = input.value.trim();
-      if (!text) return;
-      client.sendChat(text);
-      input.value = '';
-    });
-    const chat = el('section', { class: 'hud chip chat', 'aria-label': 'Chat' }, this.chatLog, form);
+    const chat = new ChatBox(client, 'hud chip').root;
 
     const hint = el(
       'div',
@@ -122,9 +111,7 @@ export class LobbyScreen {
 
     client.on('settings', () => this.renderSettings());
     client.on('roster', () => this.renderSettings());
-    client.on('chat', () => this.renderChat());
     this.renderSettings();
-    this.renderChat();
   }
 
   show(): void {
@@ -207,19 +194,5 @@ export class LobbyScreen {
       select('Round time', TIME_CHOICES, s.roundSeconds, timeName, (v) => host.setSettings({ roundSeconds: v })),
       select('Scoring', SCORING_CHOICES, s.scoring, (v) => SCORING_NAMES[v], (v) => host.setSettings({ scoring: v })),
     );
-  }
-
-  private renderChat() {
-    const lines = this.client.chat;
-    const from = this.lastLine ? lines.indexOf(this.lastLine) + 1 : 0;
-    if (from === 0) this.chatLog.replaceChildren();
-    for (const line of lines.slice(from)) {
-      const name = el('b', { text: `${line.name}: ` });
-      name.style.color = line.color;
-      this.chatLog.append(el('li', {}, name, line.text));
-    }
-    this.lastLine = lines[lines.length - 1] ?? null;
-    while (this.chatLog.children.length > 100) this.chatLog.firstElementChild?.remove();
-    this.chatLog.scrollTop = this.chatLog.scrollHeight;
   }
 }

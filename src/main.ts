@@ -123,20 +123,32 @@ async function join(choice: Extract<LandingResult, { kind: 'join' }>) {
   });
   const welcomed = waitForWelcome(client, transport);
   client.hello(choice.name, clientId());
+  await welcomed.catch((e: unknown) => {
+    transport.close();
+    throw e;
+  });
+
+  // Listen for the game ending from now on, even while Maps is still loading.
+  let app: App | null = null;
+  let endReason: string | null = null;
+  const finish = (msg: string) => {
+    endReason ??= msg;
+    app?.end(msg);
+  };
+  client.on('ended', () => finish(client.endedReason ?? 'The game has ended.'));
+  transport.onPeerLeave(() => finish('The host has left the game.'));
+  window.addEventListener('pagehide', () => transport.close());
+
   try {
-    await welcomed;
     showStatus(root, 'Loading Google Maps…');
     await loadMaps(client.mapsKey ?? '');
   } catch (e) {
     transport.close();
     throw e;
   }
-
-  const app = new App(root, { client, debug, host: null });
-  onMapsAuthFailure(() => app.end(KEY_REJECTED_JOIN));
-  client.on('ended', () => app.end(client.endedReason ?? 'The game has ended.'));
-  transport.onPeerLeave(() => app.end('The host has left the game.'));
-  window.addEventListener('pagehide', () => transport.close());
+  app = new App(root, { client, debug, host: null });
+  onMapsAuthFailure(() => app?.end(KEY_REJECTED_JOIN));
+  if (endReason) app.end(endReason);
 }
 
 void boot();
