@@ -54,6 +54,8 @@ export class GameScreen {
     this.overlay = new CursorOverlay(this.root, this.sv, client, {
       accepts: (s) => !isLobby(s.pano),
       onTagClick: (id) => this.goTo(id),
+      // Below the round clock at the top, above the guess map and controls at the bottom.
+      edgeInsets: { top: 116, bottom: 40 },
     });
     this.aim = new SelfAim(this.root, this.sv, (s) => client.sendState(s));
     this.aim.enabled = false;
@@ -65,8 +67,10 @@ export class GameScreen {
       onNorth: () => this.sv.setPov(0, 0),
     });
     this.roster = new RosterPanel(this.root, client, (id) => this.face(id));
-    this.guess = new GuessPanel(this.root, opts.map, client, (ll) => {
-      this.aim.mapCursor = ll;
+    this.guess = new GuessPanel(this.root, opts.map, client, (open, ll) => {
+      this.aim.onMap = open;
+      // Only team games share where you're pointing on the map; otherwise others just see it's open.
+      this.aim.mapCursor = open && client.settings.scoring === 'team' ? ll : null;
       this.aim.tick();
     });
 
@@ -145,7 +149,11 @@ export class GameScreen {
     this.debug?.frame();
     this.hud.setHeading(this.sv.view().heading);
     if (c.round) this.hud.setRound(`Round ${c.round.index} / ${c.round.total}`);
-    if (c.phase === 'round') this.hud.setTimer(c.remainingMs());
+    if (c.phase === 'round') {
+      this.hud.setTimer(c.remainingMs());
+      const here = c.roster.filter((r) => r.connected);
+      this.hud.setLocked(here.filter((r) => c.locked.has(r.id)).length, here.length);
+    }
     if (now - this.lastRoster > 250) {
       this.lastRoster = now;
       this.roster.update(this.overlay.distances);

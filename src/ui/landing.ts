@@ -1,6 +1,7 @@
 /** Landing screens: host a game, join a game, connecting and error states. */
 import { MAX_NAME } from '../game/protocol';
 import { el } from '../util/dom';
+import { randomName } from '../util/names';
 
 export type LandingResult = { kind: 'host'; name: string; key: string } | { kind: 'join'; name: string; hostId: string };
 
@@ -15,9 +16,10 @@ const stored = (k: string) => {
     return '';
   }
 };
-const store = (k: string, v: string) => {
+const store = (k: string, v: string | null) => {
   try {
-    localStorage.setItem(k, v);
+    if (v === null) localStorage.removeItem(k);
+    else localStorage.setItem(k, v);
   } catch {
     /* private mode: fine */
   }
@@ -41,15 +43,28 @@ function shell(root: HTMLElement, ...content: HTMLElement[]) {
 export function showLanding(root: HTMLElement, opts: { joinId: string | null; error?: string }): Promise<LandingResult> {
   return new Promise((resolve) => {
     const err = opts.error ? el('p', { class: 'error', role: 'alert', text: opts.error }) : null;
+    // A random name so people can just play; a name you type yourself is remembered instead.
+    const custom = stored(NAME_KEY);
+    let generated = custom ? null : randomName();
     const name = el('input', {
       id: 'name',
       autocomplete: 'nickname',
       maxlength: String(MAX_NAME),
       required: true,
       placeholder: 'e.g. Priya',
-      value: stored(NAME_KEY),
+      value: custom || generated || '',
     });
-    const nameField = el('label', { class: 'field' }, el('span', { text: 'Your name' }), name);
+    const dice = el('button', { class: 'btn dice', type: 'button', title: 'Pick another random name', 'aria-label': 'Pick another random name', text: '🎲' });
+    dice.addEventListener('click', () => {
+      generated = randomName();
+      name.value = generated;
+      name.focus();
+    });
+    const nameField = el('label', { class: 'field' }, el('span', { text: 'Your name' }), el('div', { class: 'name-row' }, name, dice));
+    const rememberName = () => {
+      const v = name.value.trim();
+      store(NAME_KEY, v && v !== generated ? v : null);
+    };
 
     if (opts.joinId) {
       const hostId = opts.joinId;
@@ -64,7 +79,7 @@ export function showLanding(root: HTMLElement, opts: { joinId: string | null; er
       );
       form.addEventListener('submit', (e) => {
         e.preventDefault();
-        store(NAME_KEY, name.value.trim());
+        rememberName();
         resolve({ kind: 'join', name: name.value, hostId });
       });
       shell(root, form);
@@ -73,7 +88,7 @@ export function showLanding(root: HTMLElement, opts: { joinId: string | null; er
         history.replaceState(null, '', location.pathname + location.search);
         void showLanding(root, { joinId: null }).then(resolve);
       });
-      name.focus();
+      form.querySelector<HTMLButtonElement>('button.primary')?.focus();
       return;
     }
 
@@ -109,12 +124,12 @@ export function showLanding(root: HTMLElement, opts: { joinId: string | null; er
     form.addEventListener('submit', (e) => {
       e.preventDefault();
       const k = key.value.trim();
-      store(NAME_KEY, name.value.trim());
+      rememberName();
       store(MAPS_KEY, k);
       resolve({ kind: 'host', name: name.value, key: k });
     });
     shell(root, form);
-    (name.value ? key : name).focus();
+    (key.value ? form.querySelector<HTMLButtonElement>('button.primary')! : key).focus();
   });
 }
 

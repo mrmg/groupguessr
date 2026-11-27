@@ -3,6 +3,7 @@ import type { LatLng } from '../geo/geo';
 import type { GameClient } from '../game/client';
 import type { FinalInfo, RevealInfo, RosterEntry } from '../game/protocol';
 import type { ScoringMode } from '../game/scoring';
+import { ACHIEVEMENTS, type Earned } from '../game/achievements';
 import { el } from '../util/dom';
 import { ChatBox } from './chat-box';
 import { flagEl, pinEl, type Layer, type MapMarker, type WorldMap } from './world-map';
@@ -50,7 +51,28 @@ export class ResultsOverlay {
   }
 
   private who(id: string): RosterEntry {
-    return this.opts.client.player(id) ?? { id, name: 'Someone', color: '#64748b', ink: '#fff', connected: false, host: false };
+    return this.opts.client.player(id) ?? { id, name: 'Someone', color: '#64748b', ink: '#fff', connected: false, host: false, badges: [] };
+  }
+
+  /** "📍 Ann · Pinpoint" list, grouped by achievement. */
+  private earnedList(earned: Earned[], title: string): HTMLElement | null {
+    if (earned.length === 0) return null;
+    // Group by achievement; dedupe by player id (two people can share a name).
+    const byId = new Map<string, Set<string>>();
+    for (const e of earned) byId.set(e.id, (byId.get(e.id) ?? new Set()).add(e.player));
+    const list = el('ul', { class: 'earned' });
+    for (const [id, players] of byId) {
+      const a = ACHIEVEMENTS[id as keyof typeof ACHIEVEMENTS];
+      const who = el('span', {}, el('b', { text: a.name }), ' · ');
+      [...players].forEach((pid, i) => {
+        const p = this.who(pid);
+        const n = el('span', { class: 'who', text: p.name });
+        n.style.color = p.color;
+        who.append(...(i ? [', ', n] : [n]));
+      });
+      list.append(el('li', { title: a.description }, el('span', { class: 'icon', 'aria-hidden': 'true', text: a.icon }), who));
+    }
+    return el('div', { class: 'earned-box' }, el('h3', { text: title }), list);
   }
 
   private hostName(): string {
@@ -119,7 +141,9 @@ export class ResultsOverlay {
           { class: 'card results-side' },
           el('h2', { text: `Round ${r.index} of ${r.total}` }),
           el('p', { class: 'dim small', text: SCORING_LABEL[mode] }),
+          r.answerCountry ? el('p', { class: 'answer-country' }, 'The answer was in ', el('b', { text: r.answerCountry }), '.') : null,
           list,
+          this.earnedList(r.earned, 'Achievements this round'),
           action,
           note,
           this.chat.root,
@@ -189,6 +213,7 @@ export class ResultsOverlay {
           el('p', { class: 'lead', text: title }),
           el('p', { class: 'dim small', text: SCORING_LABEL[f.scoring] }),
           table,
+          this.earnedList(f.earned, 'Achievements this game'),
           action,
           this.chat.root,
         ),

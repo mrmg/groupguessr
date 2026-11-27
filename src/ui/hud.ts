@@ -18,15 +18,20 @@ export function formatClock(ms: number): string {
 
 export class Hud {
   private needle: HTMLDivElement;
-  private roundEl: HTMLSpanElement;
-  private timerEl: HTMLSpanElement;
+  private roundEl: HTMLDivElement;
+  private timerEl: HTMLDivElement;
+  private lockedEl: HTMLDivElement;
+  private clock: HTMLDivElement;
   private toastEl: HTMLDivElement;
   private toastTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(stage: HTMLElement, opts: HudOptions) {
-    this.roundEl = el('span', { class: 'dim opt' });
-    this.timerEl = el('span', { class: 'timer' });
-    const brand = el('div', { class: 'hud chip brand' }, el('b', { text: 'GroupGuessr' }), el('i', { class: 'opt' }), this.roundEl, el('i'), this.timerEl);
+    // The round clock: big and dead centre at the top, because it's the thing everyone needs.
+    this.roundEl = el('div', { class: 'rc-round' });
+    this.timerEl = el('div', { class: 'rc-time', role: 'timer', 'aria-live': 'off' });
+    this.lockedEl = el('div', { class: 'rc-locked' });
+    this.clock = el('div', { class: 'hud chip round-clock' }, this.roundEl, this.timerEl, this.lockedEl);
+    const brand = el('div', { class: 'hud chip brand' }, el('b', { text: 'GroupGuessr' }));
     if (opts.inviteLink) {
       const link = opts.inviteLink;
       const copy = el('button', { class: 'btn', type: 'button', text: 'Invite', title: `Copy the invite link: ${link}` });
@@ -52,7 +57,7 @@ export class Hud {
 
     this.toastEl = el('div', { class: 'hud chip toast', role: 'status', 'aria-live': 'polite' });
     this.toastEl.hidden = true;
-    stage.append(brand, ctl, this.toastEl);
+    stage.append(brand, this.clock, ctl, this.toastEl);
   }
 
   setHeading(heading: number): void {
@@ -64,9 +69,15 @@ export class Hud {
   }
 
   setTimer(remainingMs: number | null): void {
-    const text = remainingMs === null ? 'No time limit' : formatClock(remainingMs);
+    const text = remainingMs === null ? 'No limit' : formatClock(remainingMs);
     if (this.timerEl.textContent !== text) this.timerEl.textContent = text;
-    this.timerEl.classList.toggle('urgent', remainingMs !== null && remainingMs <= 10_000);
+    this.clock.classList.toggle('no-limit', remainingMs === null);
+    this.clock.classList.toggle('urgent', remainingMs !== null && remainingMs <= 10_000);
+  }
+
+  setLocked(n: number, of: number): void {
+    const text = `${n} of ${of} locked in`;
+    if (this.lockedEl.textContent !== text) this.lockedEl.textContent = text;
   }
 
   toast(msg: string, ms = 2600): void {

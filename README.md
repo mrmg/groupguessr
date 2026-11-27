@@ -11,19 +11,29 @@ A Street View guessing game for a small team. Everyone plays on their own laptop
 1. The host opens the site, enters a name, pastes a Google Maps key (see below) and clicks **Host a game**.
 2. Everyone lands in the **lobby**: a drawn street you can walk around while you wait, with everyone's cursors, a player list and a chat box. The host clicks **Copy invite link** and sends it to colleagues, who open it, enter a name and click **Join game**.
 3. The host picks the number of rounds, the time per round and the scoring, then clicks **Start game**.
-4. Each round, everyone starts on the same road somewhere in the world. Drag to look, click the road to move, scroll to zoom. Click a name in the top-right list to turn towards that person's cursor; click a name tag in the scene to jump to where they're standing.
-5. Hover the map in the bottom-right corner to make it bigger, click to place your pin, then **Guess** to lock in (you can undo until the round ends). Other players see your map cursor while you're on the map, but pins stay hidden until the reveal.
+4. Each round, everyone starts on the same road somewhere in the world. The big clock at the top shows the round, the time left and how many people have locked in. Drag to look, click the road to move, scroll to zoom. Anyone whose cursor is off screen gets an arrow on the edge of your screen pointing the way to turn. Click a name in the top-right list to turn towards that person's cursor; click a name tag (in the scene or on an edge arrow) to jump to where they're standing.
+5. Hover the map in the bottom-right corner to make it bigger, click to place your pin, then **Guess** to lock in (you can undo until the round ends). Pins stay hidden until the reveal. While someone has their map open, your map gets a ring in their colour; in **Team** games you see their map cursor instead.
 6. The round ends when everyone has locked in or time runs out. The reveal shows the answer, everyone's pins and how far away they were. After the last round you get the final results, and the host takes everyone back to the lobby to play again.
 
 The host's browser runs the game, so the host should keep their tab open. If the host leaves, the game ends for everyone.
+
+Everyone gets a random name to start with (🎲 for another); type your own and it's remembered.
+
+### Achievements
+
+Earn badges as you play. They sit next to your name for the whole session (hover one to see what it's for) and are announced on the reveal and results screens. They aren't saved once the host closes the game.
+
+📍 Pinpoint (within 1 mile) · 🏡 Neighbourhood Watch (10 miles) · 🧭 Local Knowledge (50 miles) · 🛂 Passport Stamp (right country) · 🚧 Across the Border (a country next door) · 🎸 I Would Walk 500 Miles (490–510 miles off) · 🥁 …And I Would Walk 500 More (990–1,010) · 🌏 Other Side of the World (over 10,000 miles off) · 🌍 Globetrotter (a game's guesses add up to more than the Earth's circumference) · ⚡ Quick Draw (locked in within 20 s) · ⏳ The Final Countdown (locked in in the last 10 s) · 🥇 Simply the Best (closest guess of the round) · 🏆 We Are the Champions (won a game) · 👟 Walk This Way (15+ spots in a round) · 🛋️ Armchair Traveller (never moved, still within 500 miles) · 🤝 Great Minds (within 50 miles of someone else's pin) · 🐝 Hive Mind (team guess within 100 miles).
+
+Country achievements use the Natural Earth 1:50m borders bundled in `public/data/` (from [world-atlas](https://github.com/topojson/world-atlas); no geocoding API or extra cost). Points just off a coastline count for the nearest country within 25 km.
 
 ### Scoring
 
 | Mode | How it works |
 |---|---|
 | **Points** | Each guess scores up to 5,000 points: `5000 × e^(−km / 2000)`. Highest total wins. |
-| **Miles away** | Your score is how many miles you were off, added up. Lowest total wins. No pin counts as 12,450 miles (half way round the world). |
-| **Team** | Everyone's pins are averaged into one team guess, which scores points. Individual distances are still shown. |
+| **Miles away** | Your score is how many miles you were off, added up. Lowest total wins. No pin (or a round you missed) counts as 12,450 miles, half way round the world. |
+| **Team** | Co-op: everyone's pins are averaged into one team guess, which scores points. You can see each other's cursors on the map. Individual distances are still shown. |
 
 ## Getting a Google Maps key
 

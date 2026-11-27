@@ -3,6 +3,7 @@ import { botCount, startBots } from './game/bots';
 import { GameClient } from './game/client';
 import { Hub, LOCAL_PEER } from './game/hub';
 import { pickRoundLocation } from './game/locations';
+import { loadCountries, type CountryIndex } from './geo/countries';
 import { parseFromHost } from './game/protocol';
 import { loadMaps, onMapsAuthFailure } from './maps/load';
 import { hostGame, joinGame, joinIdFromHash, joinLink } from './net/connect';
@@ -46,6 +47,9 @@ async function boot(error?: string): Promise<void> {
 async function host(choice: Extract<LandingResult, { kind: 'host' }>) {
   if (!choice.key) throw new Error('Paste a Google Maps key to host a game.');
   showStatus(root, 'Setting up your game…');
+  // Country borders for the country achievements; loads in the background.
+  let countries: CountryIndex | null = null;
+  void loadCountries().then((c) => (countries = c));
   const transport = await hostGame();
   try {
     showStatus(root, 'Loading Google Maps…');
@@ -63,6 +67,7 @@ async function host(choice: Extract<LandingResult, { kind: 'host' }>) {
     host: { name: choice.name, clientId: clientId() },
     deliverLocal: (m) => client.receive(m),
     pickLocation: () => pickRoundLocation(),
+    countries: () => countries,
   }));
   // Rounds end on time even if no messages arrive (the hub also checks on every message).
   setInterval(() => theHub.tick(), 500);

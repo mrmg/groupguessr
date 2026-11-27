@@ -22,7 +22,9 @@ function sameState(a: PlayerState | null, b: PlayerState): boolean {
 export class SelfAim {
   /** Mouse position relative to the panorama element, or null when not over the scene. */
   mouse: { x: number; y: number } | null = null;
-  /** Where my mouse is on the guess map, while it's over it. */
+  /** True while my mouse is over the guess map. */
+  onMap = false;
+  /** Where my mouse is on the guess map; only shared in team games. */
   mapCursor: LatLng | null = null;
   /** Only the scene on screen sends state. */
   enabled = true;
@@ -69,13 +71,13 @@ export class SelfAim {
     if (!this.enabled) return;
     const place = this.sv.place();
     if (!place) return;
-    const onMap = this.mapCursor !== null;
+    const onMap = this.onMap;
     const state: PlayerState = {
       pano: place.pano,
       latLng: place.latLng,
       aim: onMap ? null : this.aim(),
       mode: onMap ? 'map' : 'street',
-      mapCursor: this.mapCursor,
+      mapCursor: onMap ? this.mapCursor : null,
     };
     if (sameState(this.latest ?? this.lastSent, state)) return;
     this.latest = state;

@@ -1,4 +1,6 @@
 /** Top-right list of players with a status each; click a name to turn and face them. */
+import { ACHIEVEMENTS } from '../game/achievements';
+import type { Badge } from '../game/protocol';
 import { NEAR_SAME_PANO_M } from '../geo/cursor-model';
 import type { GameClient } from '../game/client';
 import { el } from '../util/dom';
@@ -8,7 +10,19 @@ interface Row {
   btn: HTMLButtonElement;
   dot: HTMLSpanElement;
   name: HTMLSpanElement;
+  badges: HTMLSpanElement;
+  badgeKey: string;
   st: HTMLSpanElement;
+}
+
+/** Badges with a hover description each, e.g. 📍² for Pinpoint earned twice. */
+export function badgeEls(badges: readonly Badge[]): HTMLElement[] {
+  return badges.map((b) => {
+    const a = ACHIEVEMENTS[b.id];
+    const span = el('span', { class: 'badge', title: `${a.name}${b.n > 1 ? ` ×${b.n}` : ''}: ${a.description}`, text: a.icon });
+    if (b.n > 1) span.append(el('sup', { text: String(b.n) }));
+    return span;
+  });
 }
 
 export class RosterPanel {
@@ -40,11 +54,14 @@ export class RosterPanel {
       if (!row) {
         const dot = el('span', { class: 'dot' });
         const name = el('span', { class: 'nm' });
+        const badges = el('span', { class: 'badges' });
         const st = el('span', { class: 'st dim' });
-        const btn = el('button', { type: 'button', role: 'listitem' }, dot, name, st);
+        const btn = el('button', { type: 'button', role: 'listitem' }, dot, name, badges, st);
         const id = r.id;
-        btn.addEventListener('click', () => this.onFace(id));
-        row = { btn, dot, name, st };
+        btn.addEventListener('click', () => {
+          if (btn.getAttribute('aria-disabled') !== 'true') this.onFace(id);
+        });
+        row = { btn, dot, name, badges, badgeKey: '', st };
         this.rows.set(r.id, row);
       }
       this.root.append(row.btn); // keeps roster order
@@ -69,8 +86,14 @@ export class RosterPanel {
                   : formatDistance(d);
       const status = tick + where;
       if (row.st.textContent !== status) row.st.textContent = status;
+      const badgeKey = r.badges.map((b) => `${b.id}${b.n}`).join(',');
+      if (badgeKey !== row.badgeKey) {
+        row.badgeKey = badgeKey;
+        row.badges.replaceChildren(...badgeEls(r.badges));
+      }
       row.btn.classList.toggle('away', !r.connected);
-      row.btn.disabled = r.id === you || !r.connected;
+      // Not `disabled`: disabled buttons don't show the badges' hover descriptions.
+      row.btn.setAttribute('aria-disabled', String(r.id === you || !r.connected));
       row.btn.title = r.id === you ? 'This is you' : `Turn to face ${r.name}’s cursor`;
     }
   }
