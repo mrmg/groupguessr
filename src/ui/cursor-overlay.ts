@@ -1,0 +1,168 @@
+/**
+ * Draws everyone else's cursors over the panorama: a canvas for ground rings and
+ * dashed lines, and one DOM element per cursor (arrow + name tag), as in the mock.
+ * Street View has no depth, so cursors show through buildings by design.
+ */
+import { layoutCursor, NEAR_SAME_PANO_M, smoothAim, smoothLatLng, type Aim, type Subject } from '../geo/cursor-model';
+import { haversineKm, type LatLng } from '../geo/geo';
+import type { GameClient } from '../game/client';
+import type { Mode } from '../game/protocol';
+import { arrowSvg, clamp, el } from '../util/dom';
+import type { StreetView } from './streetview';
+
+interface Track {
+  id: string;
+  root: HTMLDivElement;
+  svg: SVGSVGElement;
+  tag: HTMLSpanElement;
+  label: string;
+  aim: Aim | null;
+  latLng: LatLng;
+  pano: string;
+  mode: Mode;
+}
+
+const SNAP_KM = 0.3;
+
+export function formatDistance(m: number): string {
+  if (m < 1000) return `${Math.round(m)} m`;
+  return `${(m / 1000).toFixed(m < 10_000 ? 1 : 0)} km`;
+}
+
+export class CursorOverlay {
+  private canvas: HTMLCanvasElement;
+  private ctx: CanvasRenderingContext2D;
+  private layer: HTMLDivElement;
+  private tracks = new Map<string, Track>();
+  /** Ground distance to each visible player, for the roster. */
+  readonly distances = new Map<string, number>();
+
+  constructor(
+    stage: HTMLElement,
+    private sv: StreetView,
+    private client: GameClient,
+  ) {
+    this.canvas = el('canvas', { class: 'overlay-canvas', 'aria-hidden': 'true' });
+    this.layer = el('div', { class: 'cursors', 'aria-hidden': 'true' });
+    stage.append(this.canvas, this.layer);
+    this.ctx = this.canvas.getContext('2d')!;
+  }
+
+  /** Current smoothed state of a player, for "turn to face". */
+  subject(id: string): Subject | null {
+    const t = this.tracks.get(id);
+    return t ? { latLng: t.latLng, pano: t.pano, aim: t.aim } : null;
+  }
+
+  frame(dt: number): void {
+    const { ctx, canvas } = this;
+    const view = this.sv.view();
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const cw = Math.round(view.width * dpr);
+    const ch = Math.round(view.height * dpr);
+    if (canvas.width !== cw || canvas.height !== ch) {
+      canvas.width = cw;
+      canvas.height = ch;
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, view.width, view.height);
+
+    const place = this.sv.place();
+    const seen = new Set<string>();
+    this.distances.clear();
+
+    for (const [id, state] of this.client.states) {
+      const entry = this.client.player(id);
+      if (!entry?.connected) continue;
+      seen.add(id);
+      const t = this.track(id, entry.color, entry.ink, state.latLng);
+
+      // Smooth toward the latest sample so 15 Hz updates look fluid.
+      t.aim = t.aim && state.aim ? smoothAim(t.aim, state.aim, dt) : state.aim;
+      const far = haversineKm(t.latLng, state.latLng) > SNAP_KM;
+      t.latLng = far ? state.latLng : smoothLatLng(t.latLng, state.latLng, dt);
+      t.pano = state.pano;
+      t.mode = state.mode;
+
+      if (!place) {
+        t.root.hidden = true;
+        continue;
+      }
+      // Only trust "same pano" once the glide has arrived, so moves look continuous.
+      const arrived = haversineKm(t.latLng, state.latLng) * 1000 < 1;
+      const subject: Subject = { latLng: t.latLng, pano: arrived ? t.pano : `~${t.pano}`, aim: t.aim };
+      const l = layoutCursor({ view, latLng: place.latLng, pano: place.pano }, subject);
+      this.distances.set(id, l.standDistance);
+
+      ctx.globalAlpha = 1;
+      if (l.ring) {
+        ctx.beginPath();
+        l.ring.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+        ctx.closePath();
+        ctx.fillStyle = entry.color;
+        ctx.globalAlpha = 0.4;
+        ctx.fill();
+        ctx.globalAlpha = 0.95;
+        ctx.strokeStyle = entry.color;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
+      if (l.line) {
+        ctx.globalAlpha = 0.6;
+        ctx.strokeStyle = entry.color;
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([4, 5]);
+        ctx.beginPath();
+        ctx.moveTo(l.line[0], l.line[1]);
+        ctx.lineTo(l.line[2], l.line[3]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      ctx.globalAlpha = 1;
+
+      const c = l.cursor;
+      if (!c || c.x < -90 || c.x > view.width + 90 || c.y < -90 || c.y > view.height + 90) {
+        t.root.hidden = true;
+        continue;
+      }
+      t.root.hidden = false;
+      const size = c.size;
+      t.root.style.transform = `translate(${(c.x - size * 0.125).toFixed(1)}px,${(c.y - size * 0.083).toFixed(1)}px)`;
+      t.root.style.zIndex = String(Math.max(1, Math.round(2000 - c.distance * 4)));
+      t.root.style.opacity = clamp(1.2 - c.distance / 380, 0.62, 1).toFixed(2);
+      t.svg.style.width = t.svg.style.height = `${size.toFixed(1)}px`;
+      t.tag.style.left = `${(size * 0.6).toFixed(1)}px`;
+      t.tag.style.top = `${(size * 0.86).toFixed(1)}px`;
+      t.tag.style.fontSize = `${clamp(8.5 + size * 0.1, 10, 14.5).toFixed(1)}px`;
+      const label =
+        entry.name +
+        (l.standDistance > NEAR_SAME_PANO_M ? ` · ${formatDistance(l.standDistance)}` : '') +
+        (t.mode === 'map' ? ' · on map' : '');
+      if (label !== t.label) t.tag.textContent = t.label = label;
+      t.root.classList.toggle('onmap', t.mode === 'map');
+    }
+
+    for (const [id, t] of this.tracks) {
+      if (!seen.has(id)) {
+        t.root.remove();
+        this.tracks.delete(id);
+      }
+    }
+  }
+
+  private track(id: string, color: string, ink: string, latLng: LatLng): Track {
+    let t = this.tracks.get(id);
+    if (!t) {
+      const svg = arrowSvg();
+      const tag = el('span', { class: 'tag' });
+      const root = el('div', { class: 'cur' }, svg, tag);
+      root.hidden = true;
+      this.layer.append(root);
+      t = { id, root, svg, tag, label: '', aim: null, latLng, pano: '', mode: 'street' };
+      this.tracks.set(id, t);
+    }
+    t.root.style.setProperty('--c', color);
+    t.root.style.setProperty('--ink', ink);
+    return t;
+  }
+}
