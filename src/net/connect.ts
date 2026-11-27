@@ -1,6 +1,9 @@
 /** Chooses a transport from the URL: `?local` uses BroadcastChannel, otherwise PeerJS. */
 import { makeHostId, randomId } from '../util/ids';
 import { hostLocal, joinLocal } from './local-transport';
+// Imported statically on purpose: a lazily loaded chunk breaks for anyone whose tab
+// was opened before a redeploy, because GitHub Pages removes the old files.
+import { hostPeerJs, joinPeerJs } from './peerjs-transport';
 import type { Transport } from './transport';
 
 export type TransportKind = 'local' | 'peerjs';
@@ -11,13 +14,11 @@ export function transportKind(search = location.search): TransportKind {
 
 export async function hostGame(kind = transportKind()): Promise<Transport> {
   if (kind === 'local') return hostLocal(makeHostId());
-  const { hostPeerJs } = await import('./peerjs-transport');
   return hostPeerJs(makeHostId);
 }
 
 export async function joinGame(hostId: string, kind = transportKind()): Promise<Transport> {
   if (kind === 'local') return joinLocal(hostId, `j-${randomId(10)}`);
-  const { joinPeerJs } = await import('./peerjs-transport');
   return joinPeerJs(hostId);
 }
 
