@@ -4,6 +4,7 @@
  */
 import type { Aim } from '../geo/cursor-model';
 import type { LatLng } from '../geo/geo';
+import { isAchievementId, type AchievementId, type Earned } from './achievements';
 import type { PlayerRoundResult, RoundScore, ScoringMode, Standing, Standings, TeamRoundResult } from './scoring';
 
 export type Mode = 'street' | 'map';
@@ -19,6 +20,12 @@ export interface PlayerState {
   mapCursor: LatLng | null;
 }
 
+export interface Badge {
+  id: AchievementId;
+  /** How many times it's been earned this session. */
+  n: number;
+}
+
 export interface RosterEntry {
   id: string;
   name: string;
@@ -26,6 +33,8 @@ export interface RosterEntry {
   ink: string;
   connected: boolean;
   host: boolean;
+  /** Achievements earned this session. */
+  badges: Badge[];
 }
 
 export interface Settings {
@@ -56,11 +65,16 @@ export interface RevealInfo {
   index: number;
   total: number;
   score: RoundScore;
+  /** Name of the country the answer is in, if known. */
+  answerCountry: string | null;
+  earned: Earned[];
 }
 
 export interface FinalInfo {
   scoring: ScoringMode;
   standings: Standings;
+  /** Everything earned during this game, including end-of-game awards. */
+  earned: Earned[];
 }
 
 export interface MyPin {
@@ -171,6 +185,14 @@ function list<T>(v: unknown, item: (x: unknown) => T | null, max = MAX_LIST): T[
   return out;
 }
 
+function badge(v: unknown): Badge | null {
+  return isObj(v) && isAchievementId(v.id) && isInt(v.n, 1, 10_000) ? { id: v.id, n: v.n } : null;
+}
+
+function earned(v: unknown): Earned | null {
+  return isObj(v) && isId(v.player) && isAchievementId(v.id) ? { player: v.player, id: v.id } : null;
+}
+
 function rosterEntry(v: unknown): RosterEntry | null {
   if (
     !isObj(v) ||
@@ -182,7 +204,9 @@ function rosterEntry(v: unknown): RosterEntry | null {
     typeof v.host !== 'boolean'
   )
     return null;
-  return { id: v.id, name: v.name, color: v.color, ink: v.ink, connected: v.connected, host: v.host };
+  const badges = list(v.badges ?? [], badge, 64);
+  if (!badges) return null;
+  return { id: v.id, name: v.name, color: v.color, ink: v.ink, connected: v.connected, host: v.host, badges };
 }
 
 const isScoring = (v: unknown): v is ScoringMode => v === 'points' || v === 'miles' || v === 'team';
@@ -221,10 +245,12 @@ function teamResult(v: unknown): TeamRoundResult | null | undefined {
 function revealInfo(v: unknown): RevealInfo | null {
   if (!isObj(v) || !isInt(v.index, 1, 100) || !isInt(v.total, 1, 100) || !isObj(v.score)) return null;
   const answer = latLng(v.score.answer);
-  const results = list(v.score.results, playerResult);
+  const results = list(v.score.results, playerResult, 256);
   const team = teamResult(v.score.team);
-  if (!answer || !results || team === undefined) return null;
-  return { index: v.index, total: v.total, score: { answer, results, team } };
+  const got = list(v.earned ?? [], earned, 500);
+  const country = v.answerCountry ?? null;
+  if (!answer || !results || team === undefined || !got || (country !== null && !isStr(country, 100))) return null;
+  return { index: v.index, total: v.total, score: { answer, results, team }, answerCountry: country, earned: got };
 }
 
 function standing(v: unknown): Standing | null {
@@ -234,13 +260,16 @@ function standing(v: unknown): Standing | null {
 
 function finalInfo(v: unknown): FinalInfo | null {
   if (!isObj(v) || !isScoring(v.scoring) || !isObj(v.standings)) return null;
-  const players = list(v.standings.players, standing);
+  // Everyone who played any round in a long session, not just who's here now.
+  const players = list(v.standings.players, standing, 256);
+  const got = list(v.earned ?? [], earned, 2000);
+  if (!got) return null;
   const t = v.standings.team;
   let team: Standings['team'];
   if (t === null) team = null;
   else if (isObj(t) && isNum(t.points, 0) && isNum(t.miles, 0)) team = { points: t.points, miles: t.miles };
   else return null;
-  return players && { scoring: v.scoring, standings: { players, team } };
+  return players && { scoring: v.scoring, standings: { players, team }, earned: got };
 }
 
 function chatLine(v: unknown): ChatLine | null {

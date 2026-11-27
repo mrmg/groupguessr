@@ -390,6 +390,87 @@ describe('Hub', () => {
       expect(slow.phase).toBe('lobby');
     });
 
+    it('awards achievements, shows them as roster badges and keeps them for the session', async () => {
+      const a = joiner(net, 'a', 'Ann');
+      hub.setSettings({ rounds: 1 });
+      await hub.startGame();
+      hostClient.sendPin({ lat: PARIS.lat + 0.001, lng: PARIS.lng }, true); // ~0.07 miles away
+      a.client.sendPin(LONDON, true);
+      const reveal = a.client.reveal!;
+      expect(reveal.earned).toEqual(expect.arrayContaining([{ player: 'cid-host', id: 'pinpoint' }, { player: 'cid-host', id: 'best' }]));
+      const badges = (id: string) => a.client.roster.find((r) => r.id === id)!.badges;
+      expect(badges('cid-host')).toEqual(expect.arrayContaining([{ id: 'pinpoint', n: 1 }]));
+      await hub.nextRound();
+      expect(a.client.final!.earned).toEqual(expect.arrayContaining([{ player: 'cid-host', id: 'champions' }]));
+      hub.toLobby();
+      await hub.startGame();
+      expect(badges('cid-host')).toEqual(expect.arrayContaining([{ id: 'pinpoint', n: 1 }, { id: 'champions', n: 1 }]));
+    });
+
+    it('uses country borders for country awards when available', async () => {
+      const lookups: string[] = [];
+      const withCountries = new Hub({
+        transport: net.host('host4'),
+        mapsKey: 'k',
+        host: { name: 'H', clientId: 'h4' },
+        deliverLocal: (m) => m.t === 'reveal' && lookups.push(...m.reveal.earned.map((e) => e.id)),
+        pickLocation: async () => ({ panoId: 'p', latLng: PARIS, heading: 0 }),
+        countries: () => ({
+          lookup: (p) => (p.lat > 50 ? { id: 'GB', name: 'United Kingdom' } : { id: 'FR', name: 'France' }),
+          neighbours: () => new Set(),
+          byId: () => undefined,
+        }),
+      });
+      await withCountries.startGame();
+      withCountries.receive(LOCAL_PEER, { t: 'pin', latLng: { lat: 45, lng: 4 }, locked: true });
+      expect(lookups).toContain('passport');
+    });
+
+    it('keeps a departed player’s pin in the round even if their place is taken', async () => {
+      for (let i = 1; i < MAX_PLAYERS; i++) joiner(net, `p${i}`, `P${i}`);
+      await hub.startGame();
+      // p1 pins and leaves; a newcomer takes the free slot.
+      const p1 = hub.roster.find((r) => r.name === 'P1')!;
+      hub.receive('p1', { t: 'pin', latLng: PARIS, locked: true });
+      net.drop('p1');
+      joiner(net, 'newbie', 'Newbie');
+      time.advance(121_000);
+      const res = hostClient.reveal!.score.results.find((r) => r.id === p1.id);
+      expect(res?.pin).toEqual(PARIS);
+    });
+
+    it('does not count a stray state from before the round as moving', async () => {
+      const a = joiner(net, 'a', 'Ann');
+      await hub.startGame();
+      a.client.sendState({ ...st(1), pano: 'lobby:0:12' }); // late lobby state
+      a.client.sendState({ ...st(1), pano: 'pano-paris' }); // arrives at the start
+      a.client.sendPin({ lat: PARIS.lat + 1, lng: PARIS.lng }, true); // ~69 miles
+      hostClient.sendPin(LONDON, true);
+      expect(a.client.reveal!.earned).toEqual(expect.arrayContaining([{ player: 'cid-a', id: 'armchair' }]));
+    });
+
+    it('never puts a team map cursor into a welcome once scoring is competitive', async () => {
+      hub.setSettings({ scoring: 'team' });
+      const a = joiner(net, 'a', 'Ann');
+      a.client.sendState({ ...st(1), mode: 'map', aim: null, mapCursor: LONDON });
+      hub.setSettings({ scoring: 'points' });
+      const b = joiner(net, 'b', 'Bob');
+      expect(b.client.states.get('cid-a')?.mapCursor).toBeNull();
+    });
+
+    it('only shares map cursors in team games', async () => {
+      const a = joiner(net, 'a', 'Ann');
+      const b = joiner(net, 'b', 'Bob');
+      await hub.startGame();
+      a.client.sendState({ ...st(1), mode: 'map', aim: null, mapCursor: LONDON });
+      expect(b.client.states.get('cid-a')).toMatchObject({ mode: 'map', mapCursor: null });
+      hub.toLobby();
+      hub.setSettings({ scoring: 'team' });
+      await hub.startGame();
+      a.client.sendState({ ...st(1), mode: 'map', aim: null, mapCursor: LONDON });
+      expect(b.client.states.get('cid-a')).toMatchObject({ mode: 'map', mapCursor: LONDON });
+    });
+
     it('ignores pins outside a round and settings changes during one', async () => {
       hostClient.sendPin(PARIS, true);
       expect(hostClient.locked.size).toBe(0);

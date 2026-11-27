@@ -9,11 +9,11 @@ const state: PlayerState = {
   mode: 'street',
   mapCursor: null,
 };
-const roster = [{ id: 'h', name: 'Host', color: '#e11d5f', ink: '#fff', connected: true, host: true }];
+const roster = [{ id: 'h', name: 'Host', color: '#e11d5f', ink: '#fff', connected: true, host: true, badges: [{ id: 'pinpoint' as const, n: 2 }] }];
 const round = { index: 1, total: 5, panoId: 'p', latLng: { lat: 1, lng: 2 }, heading: 90, remainingMs: 120000 };
 const score = scoreRound({ lat: 1, lng: 2 }, [{ id: 'h', pin: { lat: 1.1, lng: 2 } }, { id: 'a', pin: null }], 'team');
-const reveal = { index: 1, total: 5, score };
-const final = { scoring: 'points' as const, standings: standings([score], 'points') };
+const reveal = { index: 1, total: 5, score, answerCountry: 'France', earned: [{ player: 'h', id: 'passport' as const }] };
+const final = { scoring: 'points' as const, standings: standings([score], 'points'), earned: [{ player: 'h', id: 'champions' as const }] };
 const chatLine = { id: 'h', name: 'Host', color: '#e11d5f', text: 'hi all', at: 1700000000000 };
 const welcome = {
   t: 'welcome',
@@ -99,9 +99,17 @@ describe('parseFromHost', () => {
     ];
     for (const m of msgs) expect(parseFromHost(JSON.parse(JSON.stringify(m))), JSON.stringify(m)).toEqual(m);
   });
+  it('accepts final standings for a long session with lots of comings and goings', () => {
+    const players = Array.from({ length: 60 }, (_, i) => ({ id: `p${i}`, rank: i + 1, points: 0, miles: 0 }));
+    const big = { t: 'final', final: { scoring: 'points', standings: { players, team: null }, earned: [] } };
+    expect(parseFromHost(big)).not.toBeNull();
+  });
   it('rejects malformed host messages', () => {
     const bad: unknown[] = [
       { t: 'roster', roster: [{ id: 'h' }] },
+      { t: 'roster', roster: [{ ...roster[0], badges: [{ id: 'made-up', n: 1 }] }] },
+      { t: 'reveal', reveal: { ...reveal, earned: [{ player: 'h', id: 'nope' }] } },
+      { t: 'reveal', reveal: { ...reveal, earned: [{ player: 'h', id: 'constructor' }] } },
       { t: 'state', id: 3, state },
       { ...welcome, states: { h: { pano: 1 } } },
       { ...welcome, phase: 'party' },
