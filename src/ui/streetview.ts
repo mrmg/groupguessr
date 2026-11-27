@@ -4,15 +4,10 @@
  * create it once and move it with setPano() from then on.
  */
 import { currentFovScale, fovForZoom } from '../geo/calibration';
-import type { LatLng } from '../geo/geo';
 import type { View } from '../geo/projection';
+import type { Place, Viewer } from './viewer';
 
-export interface Place {
-  pano: string;
-  latLng: LatLng;
-}
-
-export class StreetView {
+export class StreetView implements Viewer {
   readonly panorama: google.maps.StreetViewPanorama;
 
   constructor(readonly el: HTMLElement) {
@@ -71,6 +66,22 @@ export class StreetView {
 
   setPov(heading: number, pitch: number): void {
     this.panorama.setPov({ heading, pitch });
+  }
+
+  /** Jump to someone's panorama; if that id doesn't load here, find the nearest one to their position. */
+  goTo(place: Place): void {
+    if (place.pano === this.panorama.getPano()) return;
+    const fallback = () => {
+      new google.maps.StreetViewService()
+        .getPanorama({ location: place.latLng, radius: 30, preference: google.maps.StreetViewPreference.NEAREST })
+        .then(({ data }) => data.location?.pano && this.panorama.setPano(data.location.pano))
+        .catch(() => undefined);
+    };
+    const l = this.panorama.addListener('status_changed', () => {
+      l.remove();
+      if (this.panorama.getStatus() !== 'OK') fallback();
+    });
+    this.panorama.setPano(place.pano);
   }
 
   zoomBy(delta: number): void {

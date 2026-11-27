@@ -6,7 +6,7 @@ import type { Aim } from '../geo/cursor-model';
 import { angleDiffDeg } from '../geo/geo';
 import { screenToDir } from '../geo/projection';
 import type { PlayerState } from '../game/protocol';
-import type { StreetView } from './streetview';
+import type { Viewer } from './viewer';
 
 const MIN_INTERVAL_MS = 1000 / 15;
 const AIM_EPS_DEG = 0.05;
@@ -28,7 +28,7 @@ export class SelfAim {
 
   constructor(
     stage: HTMLElement,
-    private sv: StreetView,
+    private sv: Viewer,
     private send: (s: PlayerState) => void,
   ) {
     stage.addEventListener(

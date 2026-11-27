@@ -8,7 +8,7 @@ import { haversineKm, type LatLng } from '../geo/geo';
 import type { GameClient } from '../game/client';
 import type { Mode } from '../game/protocol';
 import { arrowSvg, clamp, el } from '../util/dom';
-import type { StreetView } from './streetview';
+import type { Viewer } from './viewer';
 
 interface Track {
   id: string;
@@ -39,7 +39,7 @@ export class CursorOverlay {
 
   constructor(
     stage: HTMLElement,
-    private sv: StreetView,
+    private sv: Viewer,
     private client: GameClient,
   ) {
     this.canvas = el('canvas', { class: 'overlay-canvas', 'aria-hidden': 'true' });

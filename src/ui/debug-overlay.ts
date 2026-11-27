@@ -11,7 +11,7 @@ import { currentFovScale, saveFovScale } from '../geo/calibration';
 import { dirToScreen, type Direction } from '../geo/projection';
 import { el } from '../util/dom';
 import type { SelfAim } from './self-aim';
-import type { StreetView } from './streetview';
+import type { Viewer } from './viewer';
 
 const NAMES: Record<number, string> = { 0: 'N', 45: 'NE', 90: 'E', 135: 'SE', 180: 'S', 225: 'SW', 270: 'W', 315: 'NW' };
 
@@ -23,7 +23,7 @@ export class DebugOverlay {
 
   constructor(
     stage: HTMLElement,
-    private sv: StreetView,
+    private sv: Viewer,
     private aim: SelfAim,
   ) {
     this.canvas = el('canvas', { class: 'debug-canvas', 'aria-hidden': 'true' });
