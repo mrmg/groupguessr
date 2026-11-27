@@ -2,4 +2,76 @@
 
 # GroupGuessr
 
-Created in [T3 Code](https://t3.codes).
+A Street View guessing game for a small team. Everyone plays on their own laptop and sees each other's oversized mouse cursors inside the Street View scene, so it feels like looking around together.
+
+**Play:** https://mrmg.github.io/groupguessr/
+
+Status: milestone 1 (cursor spike). Everyone joins, starts at the same spot, walks around freely and sees each other's cursors. Guessing, rounds and scoring come next.
+
+## How to play
+
+1. The host opens the site, enters a name, pastes a Google Maps key (see below) and clicks **Host a game**.
+2. The host clicks **Copy invite link** and sends it to colleagues.
+3. Colleagues open the link, enter a name and click **Join game**.
+4. Drag to look around, click the road to move, scroll to zoom. Click a name in the top-right list to turn towards that person's cursor. The host can press **New spot** to move everyone somewhere new.
+
+The host's browser runs the game, so the host should keep their tab open. If the host leaves, the game ends for everyone.
+
+## Getting a Google Maps key
+
+The host needs a Maps JavaScript API key. It is pasted into the page at game start, kept in the host's browser (`localStorage`) and passed to players over the game connection. It is never stored in this repository, the build or a server.
+
+1. In the [Google Cloud console](https://console.cloud.google.com/), create a project and enable billing (Google requires it, even within the free allowance).
+2. Enable the **Maps JavaScript API** (APIs & Services → Library).
+3. Create an API key (APIs & Services → Credentials → Create credentials → API key).
+4. Restrict the key:
+   - **Application restrictions:** Websites. Add `https://mrmg.github.io/*` and `http://localhost:*/*`.
+   - **API restrictions:** Restrict key → Maps JavaScript API only.
+5. Set a daily cap: APIs & Services → Maps JavaScript API → Quotas → **Dynamic Street View** requests per day, e.g. 300.
+
+**Cost.** Dynamic Street View is billed per Street View viewer created. There are 5,000 free per month, then about $14 per 1,000. Each player creates one viewer per session and reuses it (moving with `setPano`), so a session of 10 players uses about 10. Looking up panoramas (`StreetViewService`) is not billed under that SKU. After your first session, check the billing console to confirm walking around does not add charges.
+
+## Network
+
+Players connect peer to peer with WebRTC ([PeerJS](https://peerjs.com/)). The free public PeerJS service is only used to introduce players to each other; game traffic then flows directly between browsers (or through PeerJS's relay server when a direct path isn't possible). If an office network blocks this, you'll see a message saying so.
+
+## Development
+
+```sh
+npm install
+npm run dev        # http://localhost:5173/groupguessr/
+npm test           # unit tests (Vitest)
+npm run build      # production build in dist/
+```
+
+URL options:
+
+| Option | What it does |
+|---|---|
+| `?local` | Uses a `BroadcastChannel` instead of PeerJS, so several tabs in one browser can play together without the network. The invite link keeps the flag. |
+| `?debug` | Shows the calibration overlay (see below). |
+| `?bots=3` | Host only: adds up to 6 practice players that stand on and around your spot and wave their cursors about. |
+
+For example, open `http://localhost:5173/groupguessr/?local&bots=2` in one tab, host, then open the invite link in a second tab.
+
+Pushing to `main` runs the tests, builds and deploys to GitHub Pages (`.github/workflows/deploy.yml`).
+
+### Code map
+
+- `src/geo/` pure maths: `projection.ts` (screen ↔ direction ↔ world), `cursor-model.ts` (where and how big to draw a cursor), `geo.ts`, `calibration.ts` (zoom → field of view).
+- `src/net/` the `Transport` interface and its PeerJS, BroadcastChannel and in-memory versions.
+- `src/game/` `protocol.ts` (validated messages), `hub.ts` (the host's authoritative state), `client.ts` (each player's view of it).
+- `src/ui/` Street View wrapper, cursor overlay, HUD, debug overlay, landing page.
+
+## Calibrating the cursor projection
+
+Cursors are positioned with a perspective model that assumes Street View's horizontal field of view is `180 / 2^zoom` degrees. This needs checking against real Street View once:
+
+1. Host a game with `?debug` added to the URL (for example `https://mrmg.github.io/groupguessr/?debug`).
+2. Yellow ticks mark compass directions on the horizon; blue dots mark 30° above and below it.
+3. Point at a sharp feature (a window corner, a sign) and press **M** to drop a red marker there. Drop two or three, some near the edges of the screen.
+4. Drag to pan left, right, up and down. The markers should stay on their features.
+5. Zoom in and out (scroll or +/−). The markers should still stay put.
+6. If the markers slide away from the centre when you zoom in (or towards it), press **[** or **]** to shrink or grow the field-of-view scale until they hold still at every zoom level, then note the `scale` value in the panel. **0** resets it, **C** clears markers.
+
+If a scale other than 1.000 is needed, set `DEFAULT_FOV_SCALE` in `src/geo/calibration.ts` to that value. If no single value works across zoom levels, the zoom → FOV formula itself needs changing in that file.
