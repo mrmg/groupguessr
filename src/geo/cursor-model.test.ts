@@ -150,3 +150,50 @@ describe('directionTo', () => {
     expect(d.pitch).toBeLessThan(0);
   });
 });
+
+describe('edge indicators', () => {
+  const M = 28; // EDGE_MARGIN
+  it('has none while the cursor is on screen', () => {
+    const l = layoutCursor(me, { latLng: here, pano: 'P0', aim: { heading: 10, pitch: 0 } });
+    expect(l.edge).toBeNull();
+  });
+  it('points right for a cursor behind me to the right, and left for behind-left', () => {
+    const r = layoutCursor(me, { latLng: here, pano: 'P0', aim: { heading: 120, pitch: 0 } }).edge!;
+    expect(r.x).toBeCloseTo(1000 - M, 6);
+    expect(Math.abs(r.angle)).toBeLessThan(Math.PI / 4);
+    const l = layoutCursor(me, { latLng: here, pano: 'P0', aim: { heading: 240, pitch: 0 } }).edge!;
+    expect(l.x).toBeCloseTo(M, 6);
+    expect(r.pointing).toBe(true);
+  });
+  it('points sideways, not down, at a cursor directly behind me', () => {
+    for (const pitch of [0, -20, -60]) {
+      const v: Observer = { ...me, view: { ...view, pitch } };
+      const e = layoutCursor(v, { latLng: here, pano: 'P0', aim: { heading: 180, pitch: 0 } }).edge!;
+      expect(Math.abs(Math.cos(e.angle))).toBeGreaterThan(0.7);
+    }
+  });
+  it('keeps edge arrows clear of a top inset (the round clock)', () => {
+    const e = layoutCursor(me, { latLng: here, pano: 'P0', aim: { heading: 0, pitch: 80 } }, { top: 110 }).edge!;
+    expect(e.y).toBeCloseTo(110, 6);
+  });
+  it('points up at a cursor high overhead', () => {
+    const e = layoutCursor(me, { latLng: here, pano: 'P0', aim: { heading: 0, pitch: 80 } }).edge!;
+    expect(e.y).toBeCloseTo(M, 6);
+    expect(e.x).toBeCloseTo(500, 3);
+  });
+  it('points at someone off to the side in front, along the line to their cursor', () => {
+    const e = layoutCursor(me, { latLng: here, pano: 'P0', aim: { heading: 60, pitch: 10 } }).edge!;
+    const p = dirToScreen(view, 60, 10)!;
+    expect(e.x).toBeCloseTo(1000 - M, 6);
+    // Same direction from the centre as the true (off-screen) position.
+    expect(Math.atan2(e.y - 300, e.x - 500)).toBeCloseTo(Math.atan2(p.y - 300, p.x - 500), 6);
+  });
+  it('shows where a distant player stands when they are not pointing', () => {
+    const e = layoutCursor(me, { latLng: north(-40), pano: 'P9', aim: null }).edge!;
+    expect(e).not.toBeNull();
+    expect(e.pointing).toBe(false);
+  });
+  it('shows nothing for someone beside me who is not pointing', () => {
+    expect(layoutCursor(me, { latLng: here, pano: 'P0', aim: null }).edge).toBeNull();
+  });
+});

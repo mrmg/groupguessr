@@ -18,6 +18,8 @@ export const RING_POINTS = 18;
 const CURSOR_NEAR = 0.5;
 const RING_NEAR = 0.3;
 const LINE_NEAR = 0.3;
+/** How far in from the screen edge off-screen indicators sit, in px. */
+export const EDGE_MARGIN = 28;
 
 export interface Aim {
   heading: number;
@@ -42,6 +44,55 @@ export interface CursorLayout {
   cursor: { x: number; y: number; size: number; distance: number } | null;
   ring: { x: number; y: number }[] | null;
   line: [number, number, number, number] | null;
+  /**
+   * Where to put an off-screen indicator (on the screen edge, towards their cursor),
+   * or null when the cursor is on screen. `angle` is the screen direction in radians
+   * (0 = right, π/2 = down). `pointing` is false when it shows where they stand instead.
+   */
+  edge: { x: number; y: number; angle: number; pointing: boolean } | null;
+}
+
+/** Space to keep clear at each screen edge for indicators (e.g. under the round clock). */
+export interface EdgeInsets {
+  top?: number;
+  right?: number;
+  bottom?: number;
+  left?: number;
+}
+
+/** The point on the screen edge (inset) in the direction of a camera-space target. */
+export function edgePoint(view: View, target: Vec3, insets: EdgeInsets = {}): { x: number; y: number; angle: number } {
+  const fl = focalLength(view);
+  let dx: number;
+  let dy: number;
+  if (target[2] > 1e-3) {
+    // In front but off screen: head for its projected position.
+    const p = project(view, fl, target);
+    dx = p.x - view.width / 2;
+    dy = p.y - view.height / 2;
+  } else {
+    // Behind: which way to turn, as relative yaw and pitch (radians). Mostly sideways,
+    // because turning round is what you need; dead behind means "turn right".
+    const yaw = Math.atan2(target[0], target[2]);
+    const pitch = Math.atan2(target[1], Math.hypot(target[0], target[2]));
+    dx = Math.abs(yaw) > Math.PI - 1e-3 ? Math.PI : yaw;
+    dy = -pitch;
+  }
+  if (!Number.isFinite(dx) || !Number.isFinite(dy) || Math.hypot(dx, dy) < 1e-9) {
+    dx = 1;
+    dy = 0;
+  }
+  const top = insets.top ?? EDGE_MARGIN;
+  const bottom = insets.bottom ?? EDGE_MARGIN;
+  const left = insets.left ?? EDGE_MARGIN;
+  const right = insets.right ?? EDGE_MARGIN;
+  // Rays leave from the centre of the usable area.
+  const cx = (left + view.width - right) / 2;
+  const cy = (top + view.height - bottom) / 2;
+  const hw = Math.max(1, (view.width - left - right) / 2);
+  const hh = Math.max(1, (view.height - top - bottom) / 2);
+  const t = Math.min(dx === 0 ? Infinity : hw / Math.abs(dx), dy === 0 ? Infinity : hh / Math.abs(dy));
+  return { x: cx + dx * t, y: cy + dy * t, angle: Math.atan2(dy, dx) };
 }
 
 /** Spec: 62 * (10/d)^0.7, clamped 12..84 px; grows a little when zoomed in, as in the mock. */
@@ -55,7 +106,7 @@ function project(view: View, fl: number, c: Vec3) {
   return { x: view.width / 2 + (fl * c[0]) / c[2], y: view.height / 2 - (fl * c[1]) / c[2] };
 }
 
-export function layoutCursor(me: Observer, other: Subject): CursorLayout {
+export function layoutCursor(me: Observer, other: Subject, insets: EdgeInsets = {}): CursorLayout {
   const { view } = me;
   const fl = focalLength(view);
   const off = other.pano === me.pano ? { x: 0, y: 0 } : toLocalMetres(me.latLng, other.latLng);
@@ -101,7 +152,19 @@ export function layoutCursor(me: Observer, other: Subject): CursorLayout {
     }
   }
 
-  return { standDistance, cursor, ring, line };
+  let edge: CursorLayout['edge'] = null;
+  const onScreen = cursor && cursor.x >= 0 && cursor.x <= view.width && cursor.y >= 0 && cursor.y <= view.height;
+  if (!onScreen && view.width > 0 && view.height > 0) {
+    if (cursorCam) edge = { ...edgePoint(view, cursorCam, insets), pointing: true };
+    else if (apart) {
+      const stand = cameraSpace(view, [off.x, off.y, 0]);
+      const p = stand[2] > 1e-3 ? project(view, fl, stand) : null;
+      const standVisible = p && p.x >= 0 && p.x <= view.width && p.y >= 0 && p.y <= view.height;
+      if (!standVisible) edge = { ...edgePoint(view, stand, insets), pointing: false };
+    }
+  }
+
+  return { standDistance, cursor, ring, line, edge };
 }
 
 /** The direction I need to look in to see `other`'s cursor (or where they stand, if not pointing). */

@@ -3,7 +3,7 @@
  * dashed lines, and one DOM element per cursor (arrow + name tag), as in the mock.
  * Street View has no depth, so cursors show through buildings by design.
  */
-import { layoutCursor, NEAR_SAME_PANO_M, smoothAim, smoothLatLng, type Aim, type Subject } from '../geo/cursor-model';
+import { layoutCursor, NEAR_SAME_PANO_M, smoothAim, smoothLatLng, type Aim, type EdgeInsets, type Subject } from '../geo/cursor-model';
 import { haversineKm, type LatLng } from '../geo/geo';
 import type { GameClient } from '../game/client';
 import type { Mode, PlayerState } from '../game/protocol';
@@ -12,6 +12,11 @@ import type { Viewer } from './viewer';
 
 interface Track {
   id: string;
+  /** Off-screen indicator on the screen edge. */
+  edge: HTMLDivElement;
+  edgeArrow: HTMLDivElement;
+  edgeTag: HTMLSpanElement;
+  edgeLabel: string;
   root: HTMLDivElement;
   svg: SVGSVGElement;
   tag: HTMLSpanElement;
@@ -31,6 +36,8 @@ export interface OverlayOptions {
   accepts: (s: PlayerState) => boolean;
   /** Clicking a cursor's name tag. */
   onTagClick?: (id: string) => void;
+  /** Keep off-screen arrows clear of HUD pieces (e.g. the round clock at the top). */
+  edgeInsets?: EdgeInsets;
 }
 
 export function formatDistance(m: number): string {
@@ -60,7 +67,10 @@ export class CursorOverlay {
 
   /** Forget everyone's smoothed positions (new round: nobody should glide in from last round's spot). */
   clear(): void {
-    for (const t of this.tracks.values()) t.root.remove();
+    for (const t of this.tracks.values()) {
+      t.root.remove();
+      t.edge.remove();
+    }
     this.tracks.clear();
     this.distances.clear();
   }
@@ -103,17 +113,36 @@ export class CursorOverlay {
 
       if (!place) {
         t.root.hidden = true;
+        t.edge.hidden = true;
         continue;
       }
       // Only trust "same pano" once the glide has arrived, so moves look continuous.
       const arrived = haversineKm(t.latLng, state.latLng) * 1000 < 1;
       const subject: Subject = { latLng: t.latLng, pano: arrived ? t.pano : `~${t.pano}`, aim: t.aim };
-      const l = layoutCursor({ view, latLng: place.latLng, pano: place.pano }, subject);
+      const l = layoutCursor({ view, latLng: place.latLng, pano: place.pano }, subject, this.opts.edgeInsets);
       if (l.standDistance > MAX_SHOW_M) {
         t.root.hidden = true;
+        t.edge.hidden = true;
         continue;
       }
       this.distances.set(id, l.standDistance);
+
+      // Off-screen: an arrow on the edge pointing the way to turn.
+      if (l.edge) {
+        const e = l.edge;
+        t.edge.hidden = false;
+        t.edge.style.transform = `translate(${e.x.toFixed(1)}px,${e.y.toFixed(1)}px)`;
+        t.edgeArrow.style.transform = `translate(-50%,-50%) rotate(${e.angle.toFixed(3)}rad)`;
+        // Name sits just inside the arrow, towards the middle of the screen.
+        const ix = -Math.cos(e.angle) * 30;
+        const iy = -Math.sin(e.angle) * 22;
+        t.edgeTag.style.transform = `translate(calc(-50% + ${ix.toFixed(1)}px), calc(-50% + ${iy.toFixed(1)}px))`;
+        t.edge.classList.toggle('standing', !e.pointing);
+        const label = entry.name + (l.standDistance > NEAR_SAME_PANO_M ? ` · ${formatDistance(l.standDistance)}` : '');
+        if (label !== t.edgeLabel) t.edgeTag.textContent = t.edgeLabel = label;
+      } else {
+        t.edge.hidden = true;
+      }
 
       ctx.globalAlpha = 1;
       if (l.ring) {
@@ -166,6 +195,7 @@ export class CursorOverlay {
     for (const [id, t] of this.tracks) {
       if (!seen.has(id)) {
         t.root.remove();
+        t.edge.remove();
         this.tracks.delete(id);
       }
     }
@@ -190,11 +220,29 @@ export class CursorOverlay {
       }
       root.hidden = true;
       this.layer.append(root);
-      t = { id, root, svg, tag, label: '', aim: null, latLng, pano: '', mode: 'street' };
+      const edgeArrow = el('div', { class: 'edge-arrow' });
+      edgeArrow.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12 6 20.5 9.5 12 6 3.5Z"/></svg>';
+      const edgeTag = el('span', { class: 'tag' });
+      const edge = el('div', { class: 'edge' }, edgeArrow, edgeTag);
+      edge.hidden = true;
+      if (this.opts.onTagClick) {
+        const click = this.opts.onTagClick;
+        edgeTag.classList.add('clickable');
+        edgeTag.title = 'Go to where they are standing';
+        edgeTag.addEventListener('click', (e) => {
+          e.stopPropagation();
+          click(id);
+        });
+        edgeTag.addEventListener('pointerdown', (e) => e.stopPropagation());
+      }
+      this.layer.append(edge);
+      t = { id, edge, edgeArrow, edgeTag, edgeLabel: '', root, svg, tag, label: '', aim: null, latLng, pano: '', mode: 'street' };
       this.tracks.set(id, t);
     }
     t.root.style.setProperty('--c', color);
     t.root.style.setProperty('--ink', ink);
+    t.edge.style.setProperty('--c', color);
+    t.edge.style.setProperty('--ink', ink);
     return t;
   }
 }
