@@ -24,6 +24,8 @@ export interface Badge {
   id: AchievementId;
   /** How many times it's been earned this session. */
   n: number;
+  /** Latest specific reason this player earned it (optional). */
+  detail?: string;
 }
 
 export interface RosterEntry {
@@ -186,11 +188,15 @@ function list<T>(v: unknown, item: (x: unknown) => T | null, max = MAX_LIST): T[
 }
 
 function badge(v: unknown): Badge | null {
-  return isObj(v) && isAchievementId(v.id) && isInt(v.n, 1, 10_000) ? { id: v.id, n: v.n } : null;
+  if (!isObj(v) || !isAchievementId(v.id) || !isInt(v.n, 1, 10_000)) return null;
+  if (v.detail !== undefined && !isStr(v.detail, 200)) return null;
+  return v.detail ? { id: v.id, n: v.n, detail: v.detail } : { id: v.id, n: v.n };
 }
 
 function earned(v: unknown): Earned | null {
-  return isObj(v) && isId(v.player) && isAchievementId(v.id) ? { player: v.player, id: v.id } : null;
+  if (!isObj(v) || !isId(v.player) || !isAchievementId(v.id)) return null;
+  if (v.detail !== undefined && !isStr(v.detail, 200)) return null;
+  return v.detail ? { player: v.player, id: v.id, detail: v.detail } : { player: v.player, id: v.id };
 }
 
 function rosterEntry(v: unknown): RosterEntry | null {

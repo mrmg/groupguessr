@@ -104,6 +104,21 @@ describe('parseFromHost', () => {
     const big = { t: 'final', final: { scoring: 'points', standings: { players, team: null }, earned: [] } };
     expect(parseFromHost(big)).not.toBeNull();
   });
+  it('preserves optional achievement detail strings and rejects overly long ones', () => {
+    const withDetail = {
+      t: 'reveal' as const,
+      reveal: { ...reveal, earned: [{ player: 'h', id: 'passport' as const, detail: 'Pinned France — the right country' }] },
+    };
+    expect(parseFromHost(JSON.parse(JSON.stringify(withDetail)))).toEqual(withDetail);
+    const rosterDetail = {
+      t: 'roster' as const,
+      roster: [{ ...roster[0], badges: [{ id: 'pinpoint' as const, n: 1, detail: 'Pinned 0.4 miles from the spot' }] }],
+    };
+    expect(parseFromHost(JSON.parse(JSON.stringify(rosterDetail)))).toEqual(rosterDetail);
+    expect(
+      parseFromHost({ t: 'reveal', reveal: { ...reveal, earned: [{ player: 'h', id: 'passport', detail: 'x'.repeat(201) }] } }),
+    ).toBeNull();
+  });
   it('rejects malformed host messages', () => {
     const bad: unknown[] = [
       { t: 'roster', roster: [{ id: 'h' }] },

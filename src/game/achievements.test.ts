@@ -156,11 +156,50 @@ describe('game achievements', () => {
 });
 
 describe('definitions', () => {
-  it('describes every achievement', () => {
+  it('describes every achievement with a category and detailed howTo', () => {
     for (const [id, a] of Object.entries(ACHIEVEMENTS)) {
       expect(a.name, id).toBeTruthy();
       expect(a.icon, id).toBeTruthy();
+      expect(a.category, id).toBeTruthy();
       expect(a.description, id).toBeTruthy();
+      expect(a.howTo, id).toBeTruthy();
     }
+  });
+
+  it('attaches specific human-readable earn details for round and game achievements', () => {
+    const e = roundAchievements(
+      facts(
+        [
+          { id: 'a', pin: north(0.4) },
+          { id: 'b', pin: north(12) },
+        ],
+        {
+          answerCountryName: 'France',
+          pinCountry: new Map([
+            ['a', 'FR'],
+            ['b', 'BE'],
+          ]),
+          pinCountryName: new Map([
+            ['a', 'France'],
+            ['b', 'Belgium'],
+          ]),
+          playerNames: new Map([
+            ['a', 'Priya'],
+            ['b', 'Sam'],
+          ]),
+          roundIndex: 2,
+          lockedAtMs: new Map([['a', 11_000]]),
+          moves: new Map([['b', 18]]),
+        },
+      ),
+    );
+    const by = (player: string, id: string) => e.find((x) => x.player === player && x.id === id)?.detail;
+    expect(by('a', 'pinpoint')).toContain('0.4 miles');
+    expect(by('a', 'passport')).toContain('France');
+    expect(by('b', 'border')).toContain('Belgium');
+    expect(by('a', 'quickdraw')).toContain('11 s');
+    expect(by('a', 'best')).toContain('Round 2');
+    expect(by('a', 'greatminds')).toContain('Sam');
+    expect(by('b', 'walkthisway')).toContain('18');
   });
 });

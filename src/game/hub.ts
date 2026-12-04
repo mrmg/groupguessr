@@ -105,8 +105,8 @@ export class Hub {
   private reveal: RevealInfo | null = null;
   private final: FinalInfo | null = null;
   private chat: ChatLine[] = [];
-  /** Achievement tallies for the whole session, by player. */
-  private badges = new Map<string, Map<AchievementId, number>>();
+  /** Achievement tallies (count + most recent earn detail) for the whole session, by player. */
+  private badges = new Map<string, Map<AchievementId, { n: number; detail?: string }>>();
   /** Everything earned in the current game, for the final screen. */
   private gameEarned: Earned[] = [];
   private _busy = false;
@@ -137,7 +137,7 @@ export class Hub {
   get roster(): RosterEntry[] {
     return [...this.players.values()].map((p) => ({
       ...p.entry,
-      badges: [...(this.badges.get(p.entry.id) ?? [])].map(([id, n]) => ({ id, n })),
+      badges: [...(this.badges.get(p.entry.id) ?? [])].map(([id, b]) => (b.detail ? { id, n: b.n, detail: b.detail } : { id, n: b.n })),
     }));
   }
   get phase(): Phase {
@@ -320,13 +320,26 @@ export class Hub {
     const countries = this.opts.countries?.() ?? null;
     const answerCountry = countries?.lookup(r.base.latLng, COAST_TOLERANCE_KM) ?? null;
     const pinCountry = new Map<string, string | null>();
-    if (countries) for (const res of score.results) if (res.pin) pinCountry.set(res.id, countries.lookup(res.pin, COAST_TOLERANCE_KM)?.id ?? null);
+    const pinCountryName = new Map<string, string | null>();
+    if (countries) {
+      for (const res of score.results) {
+        if (!res.pin) continue;
+        const found = countries.lookup(res.pin, COAST_TOLERANCE_KM);
+        pinCountry.set(res.id, found?.id ?? null);
+        pinCountryName.set(res.id, found?.name ?? null);
+      }
+    }
+    const playerNames = new Map<string, string>([...this.players.values()].map((p) => [p.entry.id, p.entry.name]));
     const lockedAtMs = new Map([...r.lockedAt].filter(([id]) => r.pins.get(id)?.locked));
     const earned = roundAchievements({
       score,
       answerCountry: answerCountry?.id ?? null,
+      answerCountryName: answerCountry?.name ?? null,
       neighbours: answerCountry && countries ? countries.neighbours(answerCountry.id) : new Set(),
       pinCountry,
+      pinCountryName,
+      playerNames,
+      roundIndex: r.base.index,
       lockedAtMs,
       roundMs: r.deadline === null ? null : r.deadline - r.startedAt,
       moves: new Map([...r.spots].map(([id, set]) => [id, set.size])),
@@ -355,7 +368,8 @@ export class Hub {
     for (const e of earned) {
       let tally = this.badges.get(e.player);
       if (!tally) this.badges.set(e.player, (tally = new Map()));
-      tally.set(e.id, (tally.get(e.id) ?? 0) + 1);
+      const prev = tally.get(e.id);
+      tally.set(e.id, { n: (prev?.n ?? 0) + 1, detail: e.detail ?? prev?.detail });
       this.gameEarned.push(e);
     }
   }

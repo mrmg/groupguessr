@@ -397,14 +397,26 @@ describe('Hub', () => {
       hostClient.sendPin({ lat: PARIS.lat + 0.001, lng: PARIS.lng }, true); // ~0.07 miles away
       a.client.sendPin(LONDON, true);
       const reveal = a.client.reveal!;
-      expect(reveal.earned).toEqual(expect.arrayContaining([{ player: 'cid-host', id: 'pinpoint' }, { player: 'cid-host', id: 'best' }]));
+      expect(reveal.earned).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ player: 'cid-host', id: 'pinpoint', detail: expect.any(String) }),
+          expect.objectContaining({ player: 'cid-host', id: 'best', detail: expect.any(String) }),
+        ]),
+      );
       const badges = (id: string) => a.client.roster.find((r) => r.id === id)!.badges;
-      expect(badges('cid-host')).toEqual(expect.arrayContaining([{ id: 'pinpoint', n: 1 }]));
+      expect(badges('cid-host')).toEqual(expect.arrayContaining([expect.objectContaining({ id: 'pinpoint', n: 1, detail: expect.any(String) })]));
       await hub.nextRound();
-      expect(a.client.final!.earned).toEqual(expect.arrayContaining([{ player: 'cid-host', id: 'champions' }]));
+      expect(a.client.final!.earned).toEqual(
+        expect.arrayContaining([expect.objectContaining({ player: 'cid-host', id: 'champions', detail: expect.any(String) })]),
+      );
       hub.toLobby();
       await hub.startGame();
-      expect(badges('cid-host')).toEqual(expect.arrayContaining([{ id: 'pinpoint', n: 1 }, { id: 'champions', n: 1 }]));
+      expect(badges('cid-host')).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ id: 'pinpoint', n: 1 }),
+          expect.objectContaining({ id: 'champions', n: 1 }),
+        ]),
+      );
     });
 
     it('uses country borders for country awards when available', async () => {
@@ -446,7 +458,9 @@ describe('Hub', () => {
       a.client.sendState({ ...st(1), pano: 'pano-paris' }); // arrives at the start
       a.client.sendPin({ lat: PARIS.lat + 1, lng: PARIS.lng }, true); // ~69 miles
       hostClient.sendPin(LONDON, true);
-      expect(a.client.reveal!.earned).toEqual(expect.arrayContaining([{ player: 'cid-a', id: 'armchair' }]));
+      expect(a.client.reveal!.earned).toEqual(
+        expect.arrayContaining([expect.objectContaining({ player: 'cid-a', id: 'armchair', detail: expect.any(String) })]),
+      );
     });
 
     it('never puts a team map cursor into a welcome once scoring is competitive', async () => {
