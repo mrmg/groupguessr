@@ -17,6 +17,13 @@ export interface Layer {
   redraw(): void;
 }
 
+export interface LineOptions {
+  weight?: number;
+  opacity?: number;
+  dashed?: boolean;
+  zIndex?: number;
+}
+
 const PIN_PATH = 'M10 25C10 25 1.5 15.6 1.5 9.6a8.5 8.5 0 0 1 17 0C18.5 15.6 10 25 10 25Z';
 
 export function pinEl(fill: string, label?: string, ink = '#fff'): HTMLElement {
@@ -32,6 +39,20 @@ export function pinEl(fill: string, label?: string, ink = '#fff'): HTMLElement {
     tag.style.color = ink;
     root.append(tag);
   }
+  return root;
+}
+
+/** Prominent shared-midpoint pin for Team mode where teammates' lines converge. */
+export function teamPinEl(label = 'Team'): HTMLElement {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 30');
+  svg.innerHTML =
+    '<path d="M12 29C12 29 2 18.2 2 11.2a10 10 0 0 1 20 0C22 18.2 12 29 12 29Z" fill="#111827" stroke="#fff" stroke-width="1.8"/><circle cx="12" cy="11.2" r="5" fill="#10b981" stroke="#fff" stroke-width="1.4"/><circle cx="12" cy="11.2" r="1.8" fill="#fff"/>';
+  const root = el('div', { class: 'map-pin map-pin-team' });
+  root.append(svg);
+  const tag = el('span', { class: 'tag team-tag', text: label });
+  root.append(tag);
   return root;
 }
 
@@ -87,7 +108,7 @@ export class WorldMap {
     this.clearLines();
   }
 
-  fit(points: LatLng[]): void {
+  fit(points: LatLng[], padding: number | google.maps.Padding = 60): void {
     if (points.length === 0) return;
     if (points.length === 1) {
       this.map.setCenter(points[0]!);
@@ -96,21 +117,38 @@ export class WorldMap {
     }
     const b = new google.maps.LatLngBounds();
     for (const p of points) b.extend(p);
-    this.map.fitBounds(b, 60);
+    this.map.fitBounds(b, padding);
   }
 
-  line(from: LatLng, to: LatLng, color: string): void {
-    this.lines.push(
-      new google.maps.Polyline({
-        map: this.map,
-        path: [from, to],
-        geodesic: true,
-        strokeColor: color,
-        strokeOpacity: 0.85,
-        strokeWeight: 2.5,
-        clickable: false,
-      }),
-    );
+  line(from: LatLng, to: LatLng, color: string, style?: LineOptions): void {
+    const opts: google.maps.PolylineOptions = {
+      map: this.map,
+      path: [from, to],
+      geodesic: true,
+      clickable: false,
+      zIndex: style?.zIndex,
+    };
+    if (style?.dashed) {
+      opts.strokeOpacity = 0;
+      opts.icons = [
+        {
+          icon: {
+            path: 'M 0,-1 0,1',
+            strokeColor: color,
+            strokeOpacity: style.opacity ?? 0.65,
+            strokeWeight: style.weight ?? 2,
+            scale: 3,
+          },
+          offset: '0',
+          repeat: '12px',
+        },
+      ];
+    } else {
+      opts.strokeColor = color;
+      opts.strokeOpacity = style?.opacity ?? 0.85;
+      opts.strokeWeight = style?.weight ?? 2.5;
+    }
+    this.lines.push(new google.maps.Polyline(opts));
   }
 
   clearLines(): void {
