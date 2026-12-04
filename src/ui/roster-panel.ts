@@ -1,27 +1,59 @@
-/** Top-right list of players with a status each; click a name to turn and face them. */
-import { ACHIEVEMENTS } from '../game/achievements';
+/** Top-right list of players with status and interactive achievement badges; click a name to turn and face them. */
+import { ACHIEVEMENTS, type AchievementId } from '../game/achievements';
 import type { Badge } from '../game/protocol';
 import { NEAR_SAME_PANO_M } from '../geo/cursor-model';
 import type { GameClient } from '../game/client';
 import { el } from '../util/dom';
+import { bindAchievementTrigger } from './achievement-popover';
 import { formatDistance } from './cursor-overlay';
 
 interface Row {
-  btn: HTMLButtonElement;
+  root: HTMLDivElement;
+  main: HTMLButtonElement;
   dot: HTMLSpanElement;
   name: HTMLSpanElement;
   badges: HTMLSpanElement;
   badgeKey: string;
+  badgeCounts: Map<AchievementId, number>;
   st: HTMLSpanElement;
 }
 
-/** Badges with a hover description each, e.g. 📍² for Pinpoint earned twice. */
-export function badgeEls(badges: readonly Badge[]): HTMLElement[] {
+export interface BadgeOwner {
+  name: string;
+  color: string;
+  isYou: boolean;
+}
+
+/** Interactive badge buttons with rich hover/click popovers showing what each achievement was earned for. */
+export function badgeEls(
+  badges: readonly Badge[],
+  owner: BadgeOwner,
+  prevCounts?: ReadonlyMap<AchievementId, number>,
+): HTMLElement[] {
   return badges.map((b) => {
     const a = ACHIEVEMENTS[b.id];
-    const span = el('span', { class: 'badge', title: `${a.name}${b.n > 1 ? ` ×${b.n}` : ''}: ${a.description}`, text: a.icon });
-    if (b.n > 1) span.append(el('sup', { text: String(b.n) }));
-    return span;
+    const isNew = prevCounts !== undefined && b.n > (prevCounts.get(b.id) ?? 0);
+    const btn = el('button', {
+      type: 'button',
+      class: isNew ? 'badge badge-new' : 'badge',
+      'aria-label': `${owner.name}: ${a.name}${b.n > 1 ? ` ×${b.n}` : ''} — ${b.detail ?? a.description}`,
+    });
+    btn.append(a.icon);
+    if (b.n > 1) btn.append(el('sup', { text: String(b.n) }));
+    bindAchievementTrigger(btn, () => ({
+      id: b.id,
+      context: b.n > 1 ? `Earned ×${b.n} this session` : 'Earned this session',
+      earners: [
+        {
+          name: owner.name,
+          color: owner.color,
+          isYou: owner.isYou,
+          count: b.n,
+          detail: b.detail,
+        },
+      ],
+    }));
+    return btn;
   });
 }
 
@@ -38,13 +70,13 @@ export class RosterPanel {
     parent.append(this.root);
   }
 
-  /** `distances`: ground distance to players I can see; `extra`: optional per-player status override. */
+  /** `distances`: ground distance to players I can see. */
   update(distances: ReadonlyMap<string, number>): void {
     const { roster, you } = this.client;
     const ids = new Set(roster.map((r) => r.id));
     for (const [id, row] of this.rows) {
       if (!ids.has(id)) {
-        row.btn.remove();
+        row.root.remove();
         this.rows.delete(id);
       }
     }
@@ -54,47 +86,63 @@ export class RosterPanel {
       if (!row) {
         const dot = el('span', { class: 'dot' });
         const name = el('span', { class: 'nm' });
+        const main = el('button', { type: 'button', class: 'roster-main' }, dot, name);
         const badges = el('span', { class: 'badges' });
         const st = el('span', { class: 'st dim' });
-        const btn = el('button', { type: 'button', role: 'listitem' }, dot, name, badges, st);
+        const root = el('div', { class: 'roster-row', role: 'listitem' }, main, badges, st);
         const id = r.id;
-        btn.addEventListener('click', () => {
-          if (btn.getAttribute('aria-disabled') !== 'true') this.onFace(id);
-        });
-        row = { btn, dot, name, badges, badgeKey: '', st };
+        const face = () => {
+          if (main.getAttribute('aria-disabled') !== 'true') this.onFace(id);
+        };
+        main.addEventListener('click', face);
+        st.addEventListener('click', face);
+        row = {
+          root,
+          main,
+          dot,
+          name,
+          badges,
+          badgeKey: '',
+          badgeCounts: new Map(r.badges.map((b) => [b.id, b.n])),
+          st,
+        };
         this.rows.set(r.id, row);
       }
-      this.root.append(row.btn); // keeps roster order
+      this.root.append(row.root); // keeps roster order
       row.dot.style.background = r.color;
-      const nameText = r.id === you ? `${r.name} (you)` : r.name;
+      const isYou = r.id === you;
+      const nameText = isYou ? `${r.name} (you)` : r.name;
       if (row.name.textContent !== nameText) row.name.textContent = nameText;
       const d = distances.get(r.id);
       const tick = inRound && this.client.locked.has(r.id) ? '✓ ' : '';
-      const where =
-        r.id === you
-          ? r.host
-            ? 'host'
-            : ''
-          : !r.connected
-            ? 'away'
-            : this.client.states.get(r.id)?.mode === 'map'
-              ? 'on map'
-              : d === undefined
-                ? ''
-                : d <= NEAR_SAME_PANO_M
-                  ? 'with you'
-                  : formatDistance(d);
+      const where = isYou
+        ? r.host
+          ? 'host'
+          : ''
+        : !r.connected
+          ? 'away'
+          : this.client.states.get(r.id)?.mode === 'map'
+            ? 'on map'
+            : d === undefined
+              ? ''
+              : d <= NEAR_SAME_PANO_M
+                ? 'with you'
+                : formatDistance(d);
       const status = tick + where;
       if (row.st.textContent !== status) row.st.textContent = status;
-      const badgeKey = r.badges.map((b) => `${b.id}${b.n}`).join(',');
+
+      const badgeKey = r.badges.map((b) => `${b.id}:${b.n}:${b.detail ?? ''}`).join('|') + `|${r.name}|${r.color}`;
       if (badgeKey !== row.badgeKey) {
+        const prevCounts = row.badgeKey === '' ? undefined : row.badgeCounts;
         row.badgeKey = badgeKey;
-        row.badges.replaceChildren(...badgeEls(r.badges));
+        row.badges.replaceChildren(...badgeEls(r.badges, { name: r.name, color: r.color, isYou }, prevCounts));
+        row.badgeCounts = new Map(r.badges.map((b) => [b.id, b.n]));
       }
-      row.btn.classList.toggle('away', !r.connected);
-      // Not `disabled`: disabled buttons don't show the badges' hover descriptions.
-      row.btn.setAttribute('aria-disabled', String(r.id === you || !r.connected));
-      row.btn.title = r.id === you ? 'This is you' : `Turn to face ${r.name}’s cursor`;
+      row.root.classList.toggle('away', !r.connected);
+      const disabled = isYou || !r.connected;
+      row.root.classList.toggle('clickable', !disabled);
+      row.main.setAttribute('aria-disabled', String(disabled));
+      row.main.title = isYou ? 'This is you' : `Turn to face ${r.name}’s cursor`;
     }
   }
 }

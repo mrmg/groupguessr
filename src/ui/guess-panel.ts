@@ -32,6 +32,7 @@ export class GuessPanel {
     private client: GameClient,
     /** Whether my map panel is open (hovered, focused or tapped open) and where my mouse is on it. */
     private onMapState: (open: boolean, cursor: LatLng | null) => void,
+    private onPinPlaced?: () => void,
   ) {
     this.view = el('div', { class: 'mapview' });
     this.note = el('span', { class: 'note dim' });
@@ -44,6 +45,7 @@ export class GuessPanel {
       if (!this.active || this.locked || !e.latLng) return;
       this.pin = { lat: e.latLng.lat(), lng: e.latLng.lng() };
       this.client.sendPin(this.pin, false);
+      this.onPinPlaced?.();
       this.update();
     });
     map.map.addListener('mousemove', (e: google.maps.MapMouseEvent) => {

@@ -3,8 +3,10 @@
  * Created once per session (one StreetViewPanorama), shown during rounds and
  * underneath the reveal, hidden in the lobby.
  */
+import type { SoundEngine } from '../audio/sounds';
 import { directionTo } from '../geo/cursor-model';
 import type { GameClient } from '../game/client';
+import { TimerCueTracker } from '../game/timer-cues';
 import { el } from '../util/dom';
 import { CursorOverlay } from './cursor-overlay';
 import { DebugOverlay } from './debug-overlay';
@@ -17,9 +19,9 @@ import type { WorldMap } from './world-map';
 
 export interface GameScreenOptions {
   client: GameClient;
-  inviteLink: string | null;
   debug: boolean;
   map: WorldMap;
+  sounds?: SoundEngine;
 }
 
 const isLobby = (pano: string) => pano.startsWith('lobby:');
@@ -33,6 +35,8 @@ export class GameScreen {
   private aim: SelfAim;
   private roster: RosterPanel;
   private debug: DebugOverlay | null = null;
+  private timerCues = new TimerCueTracker();
+  private hurryActive = false;
   private raf = 0;
   private last = performance.now();
   private lastRoster = 0;
@@ -62,17 +66,22 @@ export class GameScreen {
     if (opts.debug) this.debug = new DebugOverlay(this.root, this.sv, this.aim);
 
     this.hud = new Hud(this.root, {
-      inviteLink: opts.inviteLink,
       onZoom: (d) => this.sv.zoomBy(d),
       onNorth: () => this.sv.setPov(0, 0),
     });
     this.roster = new RosterPanel(this.root, client, (id) => this.face(id));
-    this.guess = new GuessPanel(this.root, opts.map, client, (open, ll) => {
-      this.aim.onMap = open;
-      // Only team games share where you're pointing on the map; otherwise others just see it's open.
-      this.aim.mapCursor = open && client.settings.scoring === 'team' ? ll : null;
-      this.aim.tick();
-    });
+    this.guess = new GuessPanel(
+      this.root,
+      opts.map,
+      client,
+      (open, ll) => {
+        this.aim.onMap = open;
+        // Only team games share where you're pointing on the map; otherwise others just see it's open.
+        this.aim.mapCursor = open && client.settings.scoring === 'team' ? ll : null;
+        this.aim.tick();
+      },
+      () => opts.sounds?.playPinPlant(),
+    );
 
     this.sv.onStatus((status) => {
       if (status !== 'OK') this.hud.toast('Street View could not load this spot.');
@@ -90,21 +99,29 @@ export class GameScreen {
 
   /** A new round: jump to its panorama and reset the guess map. */
   startRound(): void {
-    const r = this.opts.client.round;
+    const c = this.opts.client;
+    const r = c.round;
     if (!r) return;
+    this.stopHurry();
+    this.timerCues.reset(c.settings.roundSeconds);
     this.sv.setPano(r.panoId, r.heading);
     this.overlay.clear();
     this.aim.reset();
     this.guess.startRound();
     this.hud.setRound(`Round ${r.index} / ${r.total}`);
-    this.hud.setTimer(this.opts.client.remainingMs());
+    const remaining = c.remainingMs();
+    const cue = this.timerCues.update(remaining);
+    this.hud.setTimer(remaining, cue.urgent);
   }
 
   /** Show and run (round or reveal). Sending my state only happens during rounds. */
   show(sendState: boolean): void {
     this.root.hidden = false;
     // Stop the guess map first so a final "off the map" state still goes out.
-    if (!sendState) this.guess.stop();
+    if (!sendState) {
+      this.guess.stop();
+      this.stopHurry();
+    }
     this.aim.enabled = sendState;
     if (!this.running) {
       this.running = true;
@@ -117,8 +134,16 @@ export class GameScreen {
     this.root.hidden = true;
     this.aim.enabled = false;
     this.guess.stop();
+    this.stopHurry();
     this.running = false;
     cancelAnimationFrame(this.raf);
+  }
+
+  private stopHurry(): void {
+    if (this.hurryActive) {
+      this.hurryActive = false;
+      this.opts.sounds?.stopHurryUp();
+    }
   }
 
   private face(id: string) {
@@ -150,9 +175,31 @@ export class GameScreen {
     this.hud.setHeading(this.sv.view().heading);
     if (c.round) this.hud.setRound(`Round ${c.round.index} / ${c.round.total}`);
     if (c.phase === 'round') {
-      this.hud.setTimer(c.remainingMs());
+      const remaining = c.remainingMs();
+      const cue = this.timerCues.update(remaining);
       const here = c.roster.filter((r) => r.connected);
-      this.hud.setLocked(here.filter((r) => c.locked.has(r.id)).length, here.length);
+      const lockedCount = here.filter((r) => c.locked.has(r.id)).length;
+      const selfLocked = c.you !== null && c.locked.has(c.you);
+
+      this.hud.setTimer(remaining, cue.urgent);
+      this.hud.setLocked(lockedCount, here.length, cue.urgent && !selfLocked);
+
+      if (cue.ping) {
+        this.hud.flashTimer();
+        this.opts.sounds?.playTimerPing();
+      }
+      if (cue.enteredUrgent) {
+        this.hud.flashTimer();
+      }
+      if (cue.urgent) {
+        this.hurryActive = true;
+        this.opts.sounds?.startHurryUp();
+        this.opts.sounds?.setHurryUpState({ locked: selfLocked, finalSeconds: cue.finalSeconds });
+      } else {
+        this.stopHurry();
+      }
+    } else {
+      this.stopHurry();
     }
     if (now - this.lastRoster > 250) {
       this.lastRoster = now;

@@ -1,12 +1,12 @@
 /**
- * In-game heads-up display, following the mock's layout:
- * brand/round/timer chip top-left, compass + zoom + hint bottom-left, toasts top-centre.
- * (The roster and guess map are their own components.)
+ * In-game heads-up display:
+ * compass + zoom under the persistent top-left banner, big round clock top-centre,
+ * hint bottom-centre, toasts below the clock. (AppBar, roster, guess map and
+ * persistent chat are their own components.)
  */
 import { el } from '../util/dom';
 
 export interface HudOptions {
-  inviteLink: string | null;
   onZoom: (delta: number) => void;
   onNorth: () => void;
 }
@@ -21,9 +21,10 @@ export class Hud {
   private roundEl: HTMLDivElement;
   private timerEl: HTMLDivElement;
   private lockedEl: HTMLDivElement;
-  private clock: HTMLDivElement;
+  readonly clock: HTMLDivElement;
   private toastEl: HTMLDivElement;
   private toastTimer: ReturnType<typeof setTimeout> | undefined;
+  private flashTimerId: ReturnType<typeof setTimeout> | undefined;
 
   constructor(stage: HTMLElement, opts: HudOptions) {
     // The round clock: big and dead centre at the top, because it's the thing everyone needs.
@@ -31,13 +32,6 @@ export class Hud {
     this.timerEl = el('div', { class: 'rc-time', role: 'timer', 'aria-live': 'off' });
     this.lockedEl = el('div', { class: 'rc-locked' });
     this.clock = el('div', { class: 'hud chip round-clock' }, this.roundEl, this.timerEl, this.lockedEl);
-    const brand = el('div', { class: 'hud chip brand' }, el('b', { text: 'GroupGuessr' }));
-    if (opts.inviteLink) {
-      const link = opts.inviteLink;
-      const copy = el('button', { class: 'btn', type: 'button', text: 'Invite', title: `Copy the invite link: ${link}` });
-      copy.addEventListener('click', () => void copyInvite(link, (m) => this.toast(m)));
-      brand.append(copy);
-    }
 
     this.needle = el('div', { class: 'needle' });
     this.needle.innerHTML =
@@ -48,16 +42,16 @@ export class Hud {
     const zout = el('button', { type: 'button', title: 'Zoom out', 'aria-label': 'Zoom out', text: '−' });
     zin.addEventListener('click', () => opts.onZoom(1));
     zout.addEventListener('click', () => opts.onZoom(-1));
+    const ctl = el('div', { class: 'hud ctl' }, compass, el('div', { class: 'chip zoom' }, zin, zout));
     const hint = el(
       'div',
-      { class: 'chip hint' },
+      { class: 'hud chip hint game-hint' },
       el('span', { text: 'Drag to look · click the road to move · click a name tag to jump to them' }),
     );
-    const ctl = el('div', { class: 'hud ctl' }, compass, el('div', { class: 'chip zoom' }, zin, zout), hint);
 
     this.toastEl = el('div', { class: 'hud chip toast', role: 'status', 'aria-live': 'polite' });
     this.toastEl.hidden = true;
-    stage.append(brand, this.clock, ctl, this.toastEl);
+    stage.append(this.clock, ctl, hint, this.toastEl);
   }
 
   setHeading(heading: number): void {
@@ -68,16 +62,26 @@ export class Hud {
     if (this.roundEl.textContent !== text) this.roundEl.textContent = text;
   }
 
-  setTimer(remainingMs: number | null): void {
+  setTimer(remainingMs: number | null, urgent = false): void {
     const text = remainingMs === null ? 'No limit' : formatClock(remainingMs);
     if (this.timerEl.textContent !== text) this.timerEl.textContent = text;
     this.clock.classList.toggle('no-limit', remainingMs === null);
-    this.clock.classList.toggle('urgent', remainingMs !== null && remainingMs <= 10_000);
+    this.clock.classList.toggle('urgent', urgent);
   }
 
-  setLocked(n: number, of: number): void {
-    const text = `${n} of ${of} locked in`;
+  /** Trigger a brief visual highlight flash on the round clock (e.g. every 30 s). */
+  flashTimer(): void {
+    this.clock.classList.remove('ping-flash');
+    void this.clock.offsetWidth;
+    this.clock.classList.add('ping-flash');
+    clearTimeout(this.flashTimerId);
+    this.flashTimerId = setTimeout(() => this.clock.classList.remove('ping-flash'), 750);
+  }
+
+  setLocked(n: number, of: number, hurry = false): void {
+    const text = `${n} of ${of} locked in${hurry ? ' · Hurry!' : ''}`;
     if (this.lockedEl.textContent !== text) this.lockedEl.textContent = text;
+    this.clock.classList.toggle('needs-pin', hurry);
   }
 
   toast(msg: string, ms = 2600): void {

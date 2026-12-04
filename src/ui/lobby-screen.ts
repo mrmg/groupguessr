@@ -8,7 +8,6 @@ import { ROUND_CHOICES, SCORING_CHOICES, TIME_CHOICES, type Settings } from '../
 import type { ScoringMode } from '../game/scoring';
 import { LobbyScene } from '../lobby/street-scene';
 import { el } from '../util/dom';
-import { ChatBox } from './chat-box';
 import { CursorOverlay } from './cursor-overlay';
 import { copyInvite } from './hud';
 import { RosterPanel } from './roster-panel';
@@ -68,12 +67,12 @@ export class LobbyScreen {
       this.scene.setPov(d.heading, Math.max(-60, Math.min(60, d.pitch)));
     });
 
-    // Top-left: title, invite, settings, start.
+    // Below the persistent top-left GroupGuessr bar: lobby settings, invite, start.
     this.settingsBox = el('div', { class: 'settings' });
     const panel = el(
       'section',
       { class: 'hud chip lobby-panel', 'aria-label': 'Lobby' },
-      el('div', { class: 'lobby-title' }, el('span', { class: 'logo', 'aria-hidden': 'true', text: 'G' }), el('b', { text: 'GroupGuessr' }), el('span', { class: 'dim', text: 'Lobby' })),
+      el('div', { class: 'lobby-title' }, el('b', { text: 'Lobby' }), el('span', { class: 'dim', text: 'Game settings' })),
       this.settingsBox,
     );
     if (host) {
@@ -97,9 +96,6 @@ export class LobbyScreen {
       panel.append(el('p', { class: 'dim small waiting', text: '' }));
     }
 
-    // Bottom-left: chat.
-    const chat = new ChatBox(client, 'hud chip').root;
-
     const hint = el(
       'div',
       { class: 'hud chip hint lobby-hint' },
@@ -107,7 +103,7 @@ export class LobbyScreen {
     );
     this.toastEl = el('div', { class: 'hud chip toast', role: 'status', 'aria-live': 'polite' });
     this.toastEl.hidden = true;
-    this.root.append(panel, chat, hint, this.toastEl);
+    this.root.append(panel, hint, this.toastEl);
 
     client.on('settings', () => this.renderSettings());
     client.on('roster', () => this.renderSettings());
